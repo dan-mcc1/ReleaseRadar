@@ -235,6 +235,36 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from starlette.responses import Response
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+# Rejected before anything else runs. Matched as substrings.
+BLOCKED_UA_PARTS = (
+    b"X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0",  # scraper, Nov 2026
+    b"Reflectionbot",
+)
+
+
+class BlockUserAgentMiddleware:
+    """Pure ASGI, not @app.middleware: a BaseHTTPMiddleware here would sit
+    outside log_request_time and break its ContextVar handoff."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            ua = next((v for k, v in scope["headers"] if k == b"user-agent"), b"")
+            if any(part in ua for part in BLOCKED_UA_PARTS):
+                await Response(status_code=403)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+# Added last = outermost: blocked clients never reach CORS, the timing
+# middleware, the rate limiter, or TMDb.
+app.add_middleware(BlockUserAgentMiddleware)
+
 # Unauthenticated routers that proxy TMDb share one per-client budget.
 PUBLIC_RATE_LIMIT = [Depends(rate_limit("public", "PUBLIC_RATE_LIMIT"))]
 
