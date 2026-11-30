@@ -1,7 +1,7 @@
 import base64
 import hashlib
 import hmac
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
@@ -13,7 +13,9 @@ from app.db.session import get_db
 from app.dependencies.auth import _is_email_banned
 from app.dependencies.subscription import _get_tier, require_admin
 from app.models.currently_watching import CurrentlyWatching
+from app.models.episode import Episode
 from app.models.episode_watched import EpisodeWatched
+from app.models.finish_by_goal import FinishByGoal
 from app.models.movie import Movie
 from app.models.rewatch import Rewatch
 from app.models.show import Show
@@ -27,6 +29,9 @@ _POSTER_BASE = "https://image.tmdb.org/t/p/w500"
 
 # Higher rank wins when an item sits in several lists.
 _STATUS_RANK = {"watchlist": 0, "watching": 1, "watched": 2}
+
+# Minutes assumed for an episode TMDb has no runtime for (as the binge planner)
+_DEFAULT_EPISODE_RUNTIME = 40
 
 
 def _utc(dt: datetime | None) -> datetime | None:
@@ -221,8 +226,12 @@ def export_sync(
 
     movie_meta = meta(Movie, Movie.title, list(items["movie"]))
     show_meta = meta(Show, Show.name, list(items["tv"]))
+    movie_runtimes = (
+        dict(db.execute(select(Movie.id, Movie.runtime).where(Movie.id.in_(list(items["movie"])))).all())
+        if items["movie"] else {}
+    )
 
-    def build(content_type, cached):
+    def build(content_type, cached, extra):
         out = []
         for tmdb_id, e in sorted(items[content_type].items()):
             title, poster = cached.get(tmdb_id, (None, None))
@@ -234,6 +243,7 @@ def export_sync(
                 "added_at": _iso(e["added_at"]),
                 "watched_at": _iso(e["watched_at"]),
                 "rating": e["rating"],
+                **extra(tmdb_id),
             })
         return out
 
@@ -272,10 +282,65 @@ def export_sync(
         )
     ]
 
+    progress = _show_progress(
+        db, uid,
+        [tmdb_id for tmdb_id, e in items["tv"].items() if e["status"] == "watching"],
+        {(e["show_tmdb_id"], e["season_number"], e["episode_number"]) for e in episodes},
+    )
+
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "movies": build("movie", movie_meta),
-        "shows": build("tv", show_meta),
+        "movies": build("movie", movie_meta, lambda i: {"runtime": movie_runtimes.get(i)}),
+        "shows": build("tv", show_meta, lambda i: {"progress": progress.get(i)}),
         "episodes": episodes,
         "rewatches": rewatches,
     }
+
+
+def _show_progress(
+    db: Session, uid: str, show_ids: list[int], watched: set[tuple[int, int, int]]
+) -> dict[int, dict]:
+    """
+    For shows being watched: what's aired and not yet watched (the next
+    episode, how many are left and how long they'd take) and any finish-by
+    goal. Unaired episodes don't count, unlike the binge planner, since
+    this is for planning when to watch. Two queries, whatever the count.
+    """
+    if not show_ids:
+        return {}
+    aired = db.execute(
+        select(Episode.show_id, Episode.season_number, Episode.episode_number, Episode.name, Episode.runtime)
+        .where(
+            Episode.show_id.in_(show_ids),
+            Episode.season_number > 0,
+            Episode.air_date.is_not(None),
+            Episode.air_date <= date.today(),
+        )
+        .order_by(Episode.show_id, Episode.season_number, Episode.episode_number)
+    ).all()
+    goals = dict(db.execute(
+        select(FinishByGoal.show_id, FinishByGoal.target_date)
+        .where(FinishByGoal.user_id == uid, FinishByGoal.show_id.in_(show_ids))
+    ).all())
+
+    left: dict[int, list] = {show_id: [] for show_id in show_ids}
+    for ep in aired:
+        if (ep.show_id, ep.season_number, ep.episode_number) not in watched:
+            left[ep.show_id].append(ep)
+
+    progress = {}
+    for show_id in show_ids:
+        episodes = left[show_id]
+        nxt = episodes[0] if episodes else None
+        progress[show_id] = {
+            "next_episode": {
+                "season_number": nxt.season_number,
+                "episode_number": nxt.episode_number,
+                "name": nxt.name,
+                "runtime": nxt.runtime,
+            } if nxt else None,
+            "aired_left": len(episodes),
+            "minutes_left": sum(ep.runtime or _DEFAULT_EPISODE_RUNTIME for ep in episodes),
+            "finish_by": goals[show_id].isoformat() if show_id in goals else None,
+        }
+    return progress

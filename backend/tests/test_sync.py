@@ -236,3 +236,86 @@ class TestExport:
         with count_queries() as q:
             client.get("/sync/export", headers=_auth(token))
         assert q.value <= 10
+
+    def test_progress_for_shows_being_watched(self, db, client):
+        from datetime import date, timedelta
+
+        from app.models.currently_watching import CurrentlyWatching
+        from app.models.episode import Episode
+        from app.models.episode_watched import EpisodeWatched
+        from app.models.finish_by_goal import FinishByGoal
+        from app.models.movie import Movie
+        from app.models.show import Show
+        from app.models.watchlist import Watchlist
+
+        _seed_user(db)
+        past, future = date.today() - timedelta(days=30), date.today() + timedelta(days=7)
+        db.add_all([
+            Show(id=10, name="Watching"),
+            Show(id=11, name="Someday"),
+            Movie(id=1, title="Long One", runtime=152),
+            CurrentlyWatching(user_id="test-uid-1", content_type="tv", content_id=10, added_at=_t(1)),
+            Watchlist(user_id="test-uid-1", content_type="tv", content_id=11, added_at=_t(1)),
+            Watchlist(user_id="test-uid-1", content_type="movie", content_id=1, added_at=_t(1)),
+            # S1E1 watched; S1E2 and S2E1 aired; S2E2 not aired; a special and an undated one
+            Episode(id=101, show_id=10, season_number=1, episode_number=1, name="Pilot", air_date=past, runtime=50),
+            Episode(id=102, show_id=10, season_number=1, episode_number=2, name="Two", air_date=past, runtime=48),
+            Episode(id=103, show_id=10, season_number=2, episode_number=1, name="Back", air_date=past),
+            Episode(id=104, show_id=10, season_number=2, episode_number=2, name="Soon", air_date=future, runtime=55),
+            Episode(id=105, show_id=10, season_number=0, episode_number=1, name="Special", air_date=past, runtime=20),
+            Episode(id=106, show_id=10, season_number=3, episode_number=1, name="TBA", air_date=None),
+            EpisodeWatched(user_id="test-uid-1", show_id=10, season_number=1, episode_number=1, watched_at=_t(2)),
+            FinishByGoal(user_id="test-uid-1", show_id=10, target_date=date(2027, 1, 15)),
+        ])
+        db.commit()
+
+        token = client.get("/sync/token").json()["token"]
+        body = client.get("/sync/export", headers=_auth(token)).json()
+        shows = {s["tmdb_id"]: s for s in body["shows"]}
+        assert shows[10]["progress"] == {
+            "next_episode": {"season_number": 1, "episode_number": 2, "name": "Two", "runtime": 48},
+            "aired_left": 2,
+            "minutes_left": 48 + 40,  # S2E1 has no runtime: 40 assumed
+            "finish_by": "2027-01-15",
+        }
+        assert shows[11]["progress"] is None  # only shows being watched
+        assert body["movies"][0]["runtime"] == 152
+
+    def test_progress_when_caught_up(self, db, client):
+        from datetime import date, timedelta
+
+        from app.models.currently_watching import CurrentlyWatching
+        from app.models.episode import Episode
+        from app.models.episode_watched import EpisodeWatched
+        from app.models.show import Show
+
+        _seed_user(db)
+        db.add_all([
+            Show(id=10, name="Caught Up"),
+            CurrentlyWatching(user_id="test-uid-1", content_type="tv", content_id=10, added_at=_t(1)),
+            Episode(id=101, show_id=10, season_number=1, episode_number=1, air_date=date.today() - timedelta(days=1)),
+            EpisodeWatched(user_id="test-uid-1", show_id=10, season_number=1, episode_number=1, watched_at=_t(2)),
+        ])
+        db.commit()
+        token = client.get("/sync/token").json()["token"]
+        (show,) = client.get("/sync/export", headers=_auth(token)).json()["shows"]
+        assert show["progress"] == {"next_episode": None, "aired_left": 0, "minutes_left": 0, "finish_by": None}
+
+    def test_constant_query_count_with_shows(self, db, client, count_queries):
+        from app.models.currently_watching import CurrentlyWatching
+        from app.models.movie import Movie
+        from app.models.show import Show
+        from app.models.watchlist import Watchlist
+
+        _seed_user(db)
+        for i in range(1, 11):
+            db.add_all([
+                Movie(id=i, title=f"M{i}"), Show(id=100 + i, name=f"S{i}"),
+                Watchlist(user_id="test-uid-1", content_type="movie", content_id=i, added_at=_t(1)),
+                CurrentlyWatching(user_id="test-uid-1", content_type="tv", content_id=100 + i, added_at=_t(1)),
+            ])
+        db.commit()
+        token = client.get("/sync/token").json()["token"]
+        with count_queries() as q:
+            client.get("/sync/export", headers=_auth(token))
+        assert q.value <= 13
