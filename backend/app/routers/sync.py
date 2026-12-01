@@ -32,6 +32,7 @@ _STATUS_RANK = {"watchlist": 0, "watching": 1, "watched": 2}
 
 # Minutes assumed for an episode TMDb has no runtime for (as the binge planner)
 _DEFAULT_EPISODE_RUNTIME = 40
+_UPCOMING_LIMIT = 20
 
 
 def _utc(dt: datetime | None) -> datetime | None:
@@ -342,5 +343,14 @@ def _show_progress(
             "aired_left": len(episodes),
             "minutes_left": sum(ep.runtime or _DEFAULT_EPISODE_RUNTIME for ep in episodes),
             "finish_by": goals[show_id].isoformat() if show_id in goals else None,
+            "upcoming": [
+                {
+                    "season_number": ep.season_number,
+                    "episode_number": ep.episode_number,
+                    "name": ep.name,
+                    "runtime": ep.runtime,
+                }
+                for ep in episodes[:_UPCOMING_LIMIT]
+            ],
         }
     return progress

@@ -277,6 +277,10 @@ class TestExport:
             "aired_left": 2,
             "minutes_left": 48 + 40,  # S2E1 has no runtime: 40 assumed
             "finish_by": "2027-01-15",
+            "upcoming": [
+                {"season_number": 1, "episode_number": 2, "name": "Two", "runtime": 48},
+                {"season_number": 2, "episode_number": 1, "name": "Back", "runtime": None},
+            ],
         }
         assert shows[11]["progress"] is None  # only shows being watched
         assert body["movies"][0]["runtime"] == 152
@@ -299,7 +303,42 @@ class TestExport:
         db.commit()
         token = client.get("/sync/token").json()["token"]
         (show,) = client.get("/sync/export", headers=_auth(token)).json()["shows"]
-        assert show["progress"] == {"next_episode": None, "aired_left": 0, "minutes_left": 0, "finish_by": None}
+        assert show["progress"] == {
+            "next_episode": None, "aired_left": 0, "minutes_left": 0, "finish_by": None, "upcoming": [],
+        }
+
+    def test_upcoming_is_ordered_and_capped(self, db, client):
+        from datetime import date, timedelta
+
+        from app.models.currently_watching import CurrentlyWatching
+        from app.models.episode import Episode
+        from app.models.episode_watched import EpisodeWatched
+        from app.models.show import Show
+
+        _seed_user(db)
+        past = date.today() - timedelta(days=5)
+        db.add_all([
+            Show(id=10, name="Long Runner"),
+            CurrentlyWatching(user_id="test-uid-1", content_type="tv", content_id=10, added_at=_t(1)),
+            EpisodeWatched(user_id="test-uid-1", show_id=10, season_number=1, episode_number=1, watched_at=_t(2)),
+        ])
+        # Insert out of order: S2 first, then S1E1..E15 (E1 watched) = 24 unwatched aired
+        for n in range(1, 11):
+            db.add(Episode(show_id=10, season_number=2, episode_number=n, name=f"B{n}", air_date=past, runtime=30))
+        for n in range(1, 16):
+            db.add(Episode(show_id=10, season_number=1, episode_number=n, name=f"A{n}", air_date=past))
+        db.commit()
+        token = client.get("/sync/token").json()["token"]
+        (show,) = client.get("/sync/export", headers=_auth(token)).json()["shows"]
+        progress = show["progress"]
+        upcoming = progress["upcoming"]
+        assert progress["aired_left"] == 24
+        assert len(upcoming) == min(20, progress["aired_left"]) == 20
+        assert upcoming[0] == {"season_number": 1, "episode_number": 2, "name": "A2", "runtime": None}
+        assert upcoming[0]["season_number"] == progress["next_episode"]["season_number"]
+        keys = [(e["season_number"], e["episode_number"]) for e in upcoming]
+        assert keys == sorted(keys)
+        assert keys[13] == (1, 15) and keys[14] == (2, 1) and keys[-1] == (2, 6)
 
     def test_constant_query_count_with_shows(self, db, client, count_queries):
         from app.models.currently_watching import CurrentlyWatching
