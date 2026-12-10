@@ -307,3 +307,96 @@ class TestSlim:
     def test_much_smaller(self, db):
         import json
         assert len(json.dumps(self._slim(db))) < len(json.dumps(self.PAYLOAD)) / 2
+
+
+class TestOtherKinds:
+    def test_sources(self):
+        src = title_doc_service._source
+        assert src("person", 5)[:2] == ("/person/5", {"append_to_response": title_doc_service.PERSON_APPEND})
+        assert src("season:3", 1396)[:2] == ("/tv/1396/season/3", {})
+        assert src("episode:3:7", 1396)[:2] == (
+            "/tv/1396/season/3/episode/7", {"append_to_response": title_doc_service.EPISODE_APPEND})
+        with pytest.raises(ValueError):
+            src("season", 1)
+
+    def test_season_page_is_stored_and_reused(self, client, db):
+        payload = {"id": 3572, "name": "Season 1", "season_number": 1, "episodes": [
+            {"id": 62085, "episode_number": 1, "name": "Pilot", "still_path": "/s.jpg",
+             "runtime": 58, "air_date": "2008-01-20", "overview": "o",
+             "crew": [{"id": 1, "job": "Director"}] * 20,
+             "guest_stars": [{"id": 2, "name": "G"}] * 30},
+        ]}
+        with patch(TMDB_GET, return_value=payload) as tmdb:
+            first = client.get("/tv/1396/season/1/info").json()
+            second = client.get("/tv/1396/season/1/info").json()
+        tmdb.assert_called_once()
+        assert first == second
+        ep = first["episodes"][0]
+        assert "crew" not in ep and "guest_stars" not in ep
+        assert ep["name"] == "Pilot" and ep["still_path"] == "/s.jpg" and ep["runtime"] == 58
+        assert db.get(TitleDoc, ("season:1", 1396)) is not None
+
+    def test_episode_page_keeps_card_fields(self, client):
+        payload = {"id": 62085, "name": "Pilot", "vote_average": 8.2, "episode_type": "standard",
+                   "images": {"stills": [{"file_path": "/x.jpg"}] * 10},
+                   "credits": {
+                       "cast": [{"id": 1, "name": "W", "character": "Walt", "profile_path": "/w.jpg",
+                                 "popularity": 9, "credit_id": "x", "adult": False}],
+                       "crew": [{"id": 2, "name": "V", "job": "Director", "profile_path": None,
+                                 "department": "Directing", "credit_id": "y"}],
+                       "guest_stars": [{"id": 3, "name": "G", "character": "Guest", "profile_path": None}],
+                   },
+                   "videos": {"results": [{"id": "v", "key": "k", "site": "YouTube", "type": "Clip",
+                                           "official": True, "name": "n"}]}}
+        with patch(TMDB_GET, return_value=payload):
+            body = client.get("/tv/1396/season/1/episode/1").json()
+        assert body["show_id"] == 1396
+        assert body["vote_average"] == 8.2
+        assert "images" not in body
+        assert body["credits"]["cast"] == [
+            {"id": 1, "name": "W", "character": "Walt", "profile_path": "/w.jpg"}]
+        assert body["credits"]["crew"][0]["job"] == "Director"
+        assert body["credits"]["guest_stars"][0]["character"] == "Guest"
+        assert body["videos"]["results"][0]["key"] == "k"
+
+    def test_person_credits_slimmed_and_sorted(self, client):
+        payload = {"id": 5, "name": "Brad Pitt", "biography": "b", "birthday": "1963-12-18",
+                   "external_ids": {"imdb_id": "nm0000093"},
+                   "movie_credits": {"cast": [
+                       {"id": 1, "title": "A", "popularity": 1.0, "overview": "long " * 100,
+                        "character": "X", "release_date": "2000-01-01", "order": 0},
+                       {"id": 2, "title": "B", "popularity": 9.0, "overview": "long " * 100},
+                   ], "crew": []},
+                   "tv_credits": {"cast": [{"id": 3, "name": "C", "episode_count": 4,
+                                            "first_credit_air_date": "2001-01-01"}], "crew": []}}
+        with patch(TMDB_GET, return_value=payload):
+            body = client.get("/person/5/info").json()
+        assert body["biography"] == "b"
+        assert body["external_ids"] == {"imdb_id": "nm0000093"}
+        cast = body["movie_credits"]["cast"]
+        assert [c["id"] for c in cast] == [2, 1]
+        assert "overview" not in cast[0]
+        assert cast[1]["character"] == "X" and cast[1]["order"] == 0
+        assert body["tv_credits"]["cast"][0]["episode_count"] == 4
+
+
+class TestFreshnessByKind:
+    def test_windows(self):
+        f = title_doc_service.fresh_for
+        assert f("movie") == f("person") == timedelta(hours=24)
+        assert f("tv") == timedelta(hours=6)
+        assert f("season:2") == f("episode:2:3") == timedelta(hours=3)
+
+    def test_a_four_hour_old_season_is_refreshed(self, db):
+        with patch(TMDB_GET, return_value={"id": 1, "episodes": []}):
+            title_doc_service.get_doc(db, "season:1", 1396)
+        _age(db, "season:1", 1396, fetched_at=timedelta(hours=4))
+        with patch(ENQUEUE) as enqueue:
+            title_doc_service.get_doc(db, "season:1", 1396)
+        enqueue.assert_called_once()
+
+    def test_episode_page_is_a_503_while_tmdb_is_down(self, client):
+        from app.services.tmdb_client import TMDbUnavailable
+        with patch(TMDB_GET, side_effect=TMDbUnavailable("down")):
+            r = client.get("/tv/1396/season/1/episode/1")
+        assert r.status_code == 503

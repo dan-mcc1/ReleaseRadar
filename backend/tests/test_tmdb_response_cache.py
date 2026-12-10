@@ -131,7 +131,7 @@ class TestMovieInfoRoute:
 
 
 class TestPersonInfoRoute:
-    def test_sorting_credits_does_not_reorder_the_cached_payload(self, client):
+    def test_credits_are_served_by_popularity(self, client):
         payload = {
             "id": 1,
             "movie_credits": {
@@ -140,9 +140,9 @@ class TestPersonInfoRoute:
             },
             "tv_credits": {"cast": [], "crew": []},
         }
-        with patch("app.services.tmdb_people.get", return_value=payload):
-            body = client.get("/person/1/info").json()
-            cached = tmdb_people.get_person(1, "external_ids,movie_credits,tv_credits")
+        with patch("app.services.title_doc_service.get", return_value=payload):
+            first = client.get("/person/1/info").json()
+            second = client.get("/person/1/info").json()
 
-        assert [c["id"] for c in body["movie_credits"]["cast"]] == [20, 10]
-        assert [c["id"] for c in cached["movie_credits"]["cast"]] == [10, 20]
+        assert [c["id"] for c in first["movie_credits"]["cast"]] == [20, 10]
+        assert second == first

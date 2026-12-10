@@ -73,9 +73,7 @@ class TestFullActorInfo:
                 ],
             },
         }
-        with patch(
-            "app.routers.person.get_person", return_value=payload
-        ):
+        with patch("app.services.title_doc_service.get", return_value=payload):
             r = client.get("/person/5/info")
         body = r.json()
         assert [c["id"] for c in body["movie_credits"]["cast"]] == [2, 3, 1]
@@ -84,10 +82,7 @@ class TestFullActorInfo:
         assert [c["id"] for c in body["tv_credits"]["crew"]] == [9, 8]
 
     def test_missing_credit_blocks_dont_break(self, client):
-        with patch(
-            "app.routers.person.get_person",
-            return_value={"id": 1, "name": "Y"},
-        ):
+        with patch("app.services.title_doc_service.get", return_value={"id": 1, "name": "Y"}):
             r = client.get("/person/1/info")
         assert r.status_code == 200
         assert r.json()["name"] == "Y"

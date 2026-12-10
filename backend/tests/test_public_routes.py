@@ -97,10 +97,12 @@ class TestAppendParam:
 
 class TestEpisodeRouteCache:
     def test_repeat_views_reuse_one_tmdb_call(self, client):
-        with patch("app.services.tmdb_tv.get", return_value={"id": 5, "name": "Pilot"}) as get:
+        with patch("app.services.title_doc_service.get", return_value={"id": 5, "name": "Pilot"}) as get:
             first = client.get("/tv/990003/season/1/episode/2")
             second = client.get("/tv/990003/season/1/episode/2")
-        assert first.json() == second.json() == {"id": 5, "name": "Pilot", "show_id": 990003}
+        assert first.json() == second.json()
+        assert first.json()["name"] == "Pilot"
+        assert first.json()["show_id"] == 990003
         assert get.call_count == 1
 
 
