@@ -11,10 +11,13 @@ request_elapsed_ms: ContextVar[float | None] = ContextVar(
 
 @dataclass
 class RequestStats:
-    """SQL statements one request ran and the time spent in them."""
+    """SQL statements one request ran and the time spent in them, and the
+    same for TMDb (counted by app.services.tmdb_client)."""
 
     queries: int = 0
     db_ms: float = 0.0
+    tmdb_calls: int = 0
+    tmdb_ms: float = 0.0
 
 
 # Set to a fresh RequestStats at the start of each request. It's a mutable
