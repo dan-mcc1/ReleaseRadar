@@ -9,13 +9,11 @@ from app.models.episode import Episode
 from app.models.season import Season
 from app.models.show import Show
 from app.services.media_serializers import _show_query_options, serialize_show
-from app.services.title_doc_service import get_doc
-from app.services.tmdb_client import normalize_append
+from app.services.title_doc_service import episode_kind, get_doc, season_kind
+from app.services.tmdb_client import TMDbUnavailable, normalize_append
 from app.services.tmdb_tv import (
     fetch_season_data_from_tmdb,
     fetch_show_from_tmdb_cached,
-    get_episode_details,
-    get_full_season_info,
 )
 from app.core.http_cache import DETAIL_CACHE
 
@@ -212,15 +210,23 @@ async def episode_ratings(id: int, db: Session = Depends(get_db)):
 
 @router.get("/{id}/season/{season_number}/info", dependencies=[DETAIL_CACHE])
 async def full_season_info(id: int, season_number: int, db: Session = Depends(get_db)):
-    return await run_in_threadpool(get_full_season_info, id, season_number)
+    # The stored page (title_doc): no TMDb call unless it's never been fetched.
+    return await run_in_threadpool(get_doc, db, season_kind(season_number), id)
 
 
 @router.get("/{id}/season/{season_number}/episode/{episode_number}", dependencies=[DETAIL_CACHE])
-async def get_episode_info(id: int, season_number: int, episode_number: int):
+async def get_episode_info(
+    id: int, season_number: int, episode_number: int, db: Session = Depends(get_db)
+):
     try:
-        data = await run_in_threadpool(get_episode_details, id, season_number, episode_number)
+        data = await run_in_threadpool(
+            get_doc, db, episode_kind(season_number, episode_number), id
+        )
+    except TMDbUnavailable:
+        raise  # a 503: TMDb is down, not the episode missing
     except Exception:
         raise HTTPException(status_code=404, detail="Episode not found")
     if not data:
         raise HTTPException(status_code=404, detail="Episode not found")
+    data["show_id"] = id
     return data

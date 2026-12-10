@@ -113,21 +113,18 @@ class TestEpisodeRatings:
 
 class TestFullSeasonInfo:
     def test_passes_through_tmdb(self, client):
-        with patch(
-            "app.routers.tv.get_full_season_info",
-            return_value={"id": 1, "name": "S1"},
-        ) as m:
+        with patch("app.services.title_doc_service.get", return_value={"id": 1, "name": "S1"}) as m:
             r = client.get("/tv/1/season/1/info")
         assert r.status_code == 200
-        assert r.json() == {"id": 1, "name": "S1"}
-        m.assert_called_once_with(1, 1)
+        assert r.json() == {"id": 1, "name": "S1", "episodes": []}
+        assert m.call_args.args[0] == "/tv/1/season/1"
 
 
 class TestEpisodeInfo:
     # Episode payloads are cached per (show, season, episode); each test uses
     # its own ids so cached results don't leak between tests.
     def test_returns_episode_with_show_id_injected(self, client):
-        with patch("app.services.tmdb_tv.get", return_value={"id": 99, "name": "Pilot"}):
+        with patch("app.services.title_doc_service.get", return_value={"id": 99, "name": "Pilot"}):
             r = client.get("/tv/980123/season/1/episode/1")
         assert r.status_code == 200
         body = r.json()
@@ -135,11 +132,11 @@ class TestEpisodeInfo:
         assert body["id"] == 99
 
     def test_tmdb_exception_returns_404(self, client):
-        with patch("app.services.tmdb_tv.get", side_effect=RuntimeError("nope")):
+        with patch("app.services.title_doc_service.get", side_effect=RuntimeError("nope")):
             r = client.get("/tv/980124/season/1/episode/1")
         assert r.status_code == 404
 
     def test_tmdb_empty_returns_404(self, client):
-        with patch("app.services.tmdb_tv.get", return_value=None):
+        with patch("app.services.title_doc_service.get", return_value=None):
             r = client.get("/tv/980125/season/1/episode/1")
         assert r.status_code == 404

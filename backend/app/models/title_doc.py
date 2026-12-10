@@ -4,14 +4,17 @@ from app.db.base import Base
 
 
 class TitleDoc(Base):
-    """A title's page as TMDb last described it, slimmed to what the page
-    shows. The show and movie pages read this instead of calling TMDb;
-    app.services.title_doc_service fills and refreshes it.
+    """A page's data as TMDb last described it, slimmed to what the page
+    shows. The show, movie, season, episode and person pages read this
+    instead of calling TMDb; app.services.title_doc_service fills and
+    refreshes it.
     """
 
     __tablename__ = "title_doc"
 
-    kind = Column(String, primary_key=True)  # 'tv' or 'movie'
+    # 'tv', 'movie' or 'person', keyed by that id; or 'season:<n>' and
+    # 'episode:<s>:<e>', keyed by the show's id.
+    kind = Column(String, primary_key=True)
     tmdb_id = Column(Integer, primary_key=True)
     doc = Column(JSON, nullable=False)
     # sha256 of the canonical doc, so a refresh that changes nothing is visible.

@@ -1,16 +1,25 @@
-"""Stored title pages (title_doc): the show and movie pages read TMDb's data
-from the database instead of calling TMDb on each visit.
+"""Stored title pages (title_doc): the show, movie, season, episode and
+person pages read TMDb's data from the database instead of calling TMDb on
+each visit.
 
-A page load reads the stored doc. One older than FRESH_FOR is still served,
-and a refresh_title_doc job fetches a new copy in the background; one older
-than SERVE_STALE_FOR, or a title with no doc yet, is fetched from TMDb then
-and there, and stored.
+A page load reads the stored doc. One older than fresh_for(kind) (24 hours,
+less for shows, seasons and episodes) is still served, and a
+refresh_title_doc job fetches a new copy in the background; one older than
+SERVE_STALE_FOR, or a title with no doc yet, is fetched from TMDb then and
+there, and stored.
 
-Docs are slimmed when written, to what ShowInfo.tsx and MovieInfo.tsx read:
-every image list goes (the logo is picked first), crew keeps only directors,
-videos only YouTube, providers and certifications only the US, and
-recommendations only the fields a card shows. Add a field there before a
-page starts reading it.
+Docs are slimmed when written, to what the pages read. Shows and movies
+(ShowInfo.tsx, MovieInfo.tsx): every image list goes (the logo is picked
+first), crew keeps only directors, videos only YouTube, providers and
+certifications only the US, and recommendations only the fields a card
+shows. Seasons (SeasonInfo.tsx, SeasonInfoPage.tsx): episodes lose their
+crew and guest stars. Episodes (EpisodeInfo.tsx): credits keep the fields a
+card shows. People (PersonInfo.tsx): credits keep the fields the page
+reads, sorted by popularity. Add a field here before a page starts reading
+it.
+
+A doc's kind is "tv", "movie" or "person", keyed by that TMDb id, or
+"season:<n>" / "episode:<s>:<e>", keyed by the show's id.
 """
 
 import copy
@@ -31,6 +40,13 @@ from app.services.tmdb_client import get, is_not_found
 logger = logging.getLogger(__name__)
 
 FRESH_FOR = timedelta(hours=24)
+# Airing shows change within a day: the next episode, and new episodes'
+# names, dates and stills. Their docs are refreshed sooner.
+_FRESH_FOR_KIND = {
+    "tv": timedelta(hours=6),
+    "season": timedelta(hours=3),
+    "episode": timedelta(hours=3),
+}
 # Older than this, a view fetches the title again before answering.
 SERVE_STALE_FOR = timedelta(days=7)
 # last_viewed_at is written at most this often per title.
@@ -43,6 +59,8 @@ APPEND = {
     "movie": "watch/providers,credits,external_ids,recommendations,images,videos,release_dates",
 }
 _PATH = {"tv": "/tv/{}", "movie": "/movie/{}"}
+PERSON_APPEND = "external_ids,movie_credits,tv_credits"
+EPISODE_APPEND = "credits,videos,external_ids"
 
 _CAST_FIELDS = ("id", "name", "character", "profile_path", "order")
 _REC_FIELDS = (
@@ -50,6 +68,12 @@ _REC_FIELDS = (
     "genre_ids", "first_air_date", "release_date", "vote_average",
 )
 _VIDEO_FIELDS = ("id", "key", "name", "site", "type", "official", "published_at")
+_PERSON_CREDIT_FIELDS = (
+    "id", "title", "name", "poster_path", "release_date", "first_air_date",
+    "first_credit_air_date", "character", "job", "department", "popularity",
+    "vote_count", "order", "episode_count", "genre_ids",
+)
+_EPISODE_PERSON_FIELDS = ("id", "name", "character", "job", "department", "profile_path", "order")
 
 
 def _pick(d: dict, fields) -> dict:
@@ -108,6 +132,72 @@ def slim(payload: dict, db: Session) -> dict:
     return doc
 
 
+def slim_season(payload: dict, db: Session) -> dict:
+    doc = dict(payload)
+    doc["episodes"] = [
+        {k: v for k, v in ep.items() if k not in ("crew", "guest_stars")}
+        for ep in doc.get("episodes") or []
+    ]
+    return doc
+
+
+def slim_episode(payload: dict, db: Session) -> dict:
+    doc = dict(payload)
+    doc.pop("images", None)  # not requested, and the page shows none
+    credits = doc.get("credits") or {}
+    doc["credits"] = {
+        part: [_pick(c, _EPISODE_PERSON_FIELDS) for c in credits.get(part) or []]
+        for part in ("cast", "crew", "guest_stars")
+    }
+    videos = (doc.get("videos") or {}).get("results") or []
+    doc["videos"] = {
+        "results": [_pick(v, _VIDEO_FIELDS) for v in videos if v.get("site") == "YouTube"]
+    }
+    return doc
+
+
+def slim_person(payload: dict, db: Session) -> dict:
+    doc = dict(payload)
+    doc.pop("images", None)
+    for credits_key in ("movie_credits", "tv_credits"):
+        credits = doc.get(credits_key)
+        if not isinstance(credits, dict):
+            continue
+        doc[credits_key] = {
+            part: sorted(
+                (_pick(c, _PERSON_CREDIT_FIELDS) for c in credits.get(part) or []),
+                key=lambda c: c.get("popularity") or 0,
+                reverse=True,
+            )
+            for part in ("cast", "crew")
+        }
+    return doc
+
+
+def season_kind(season_number: int) -> str:
+    return f"season:{season_number}"
+
+
+def episode_kind(season_number: int, episode_number: int) -> str:
+    return f"episode:{season_number}:{episode_number}"
+
+
+def _source(kind: str, tmdb_id: int):
+    """(TMDb path, params, slimmer) for a doc kind."""
+    head, *nums = kind.split(":")
+    if head in _PATH and not nums:
+        return _PATH[head].format(tmdb_id), {"append_to_response": APPEND[head]}, slim
+    if head == "person" and not nums:
+        return f"/person/{tmdb_id}", {"append_to_response": PERSON_APPEND}, slim_person
+    if head == "season" and len(nums) == 1:
+        return f"/tv/{tmdb_id}/season/{int(nums[0])}", {}, slim_season
+    if head == "episode" and len(nums) == 2:
+        s, e = (int(n) for n in nums)
+        return (f"/tv/{tmdb_id}/season/{s}/episode/{e}",
+                {"append_to_response": EPISODE_APPEND}, slim_episode)
+    raise ValueError(f"unknown title doc kind {kind!r}")
+
+
 def _hash(doc: dict) -> str:
     canonical = json.dumps(doc, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(canonical.encode()).hexdigest()
@@ -116,8 +206,9 @@ def _hash(doc: dict) -> str:
 def fetch_and_store(db: Session, kind: str, tmdb_id: int) -> dict:
     """Fetch the title from TMDb (raises httpx.HTTPStatusError on a 404),
     slim it and upsert its doc. Commits."""
-    payload = get(_PATH[kind].format(tmdb_id), params={"append_to_response": APPEND[kind]})
-    doc = slim(payload, db)
+    path, params, slimmer = _source(kind, tmdb_id)
+    payload = get(path, params=params)
+    doc = slimmer(payload, db)
     doc_hash = _hash(doc)
     now = datetime.now(timezone.utc)
     stmt = pg_insert(TitleDoc).values(
@@ -152,6 +243,11 @@ def _as_aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def fresh_for(kind: str) -> timedelta:
+    """How long a doc of this kind is served without a refresh."""
+    return _FRESH_FOR_KIND.get(kind.split(":")[0], FRESH_FOR)
+
+
 def _queue_refresh(db: Session, row: TitleDoc) -> None:
     """Queue one background refresh for this stale doc. Keyed by the copy's
     fetched_at and today's date, so the many visitors who see it stale queue
@@ -181,7 +277,7 @@ def get_doc(db: Session, kind: str, tmdb_id: int) -> dict:
     there is none. Raises httpx.HTTPStatusError when TMDb has no such title.
     Returns a copy the caller may modify.
 
-    Up to FRESH_FOR old the doc is served as is; up to SERVE_STALE_FOR it is
+    Up to fresh_for(kind) old the doc is served as is; up to SERVE_STALE_FOR it is
     served while a job refreshes it; older (a title nobody viewed for days)
     it is fetched again first, falling back to the old copy if TMDb fails."""
     row = db.get(TitleDoc, (kind, tmdb_id))
@@ -204,7 +300,7 @@ def get_doc(db: Session, kind: str, tmdb_id: int) -> dict:
             if row is None:
                 return doc
     dirty = False
-    if age > FRESH_FOR:
+    if age > fresh_for(kind):
         _queue_refresh(db, row)
         dirty = True
     if now - _as_aware(row.last_viewed_at) > VIEW_TOUCH_EVERY:
