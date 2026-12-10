@@ -42,6 +42,27 @@ class TestClientAddress:
         req = _request("10.0.3.9", {"X-Forwarded-For": "1.1.1.1, 198.51.100.8"})
         assert get_rate_limit_key(req) == "ip:198.51.100.8"
 
+    def test_cloudflare_hop_uses_cf_connecting_ip(self):
+        # Proxied through Cloudflare: our proxy saw a Cloudflare edge, and
+        # Cloudflare put the visitor in CF-Connecting-IP.
+        req = _request("10.0.3.9", {
+            "X-Forwarded-For": "198.51.100.20, 162.158.1.2",
+            "CF-Connecting-IP": "198.51.100.20",
+        })
+        assert get_rate_limit_key(req) == "ip:198.51.100.20"
+
+    def test_cf_connecting_ip_from_a_non_cloudflare_hop_is_ignored(self):
+        # A client hitting the origin directly can't pick its own address.
+        req = _request("10.0.3.9", {
+            "X-Forwarded-For": "198.51.100.8",
+            "CF-Connecting-IP": "1.2.3.4",
+        })
+        assert get_rate_limit_key(req) == "ip:198.51.100.8"
+
+    def test_cf_connecting_ip_from_a_direct_client_is_ignored(self):
+        req = _request("162.158.1.2", {"CF-Connecting-IP": "1.2.3.4"})
+        assert get_rate_limit_key(req) == "ip:162.158.1.2"
+
 
 class TestSignedInRequests:
     def test_signed_in_request_is_keyed_by_user(self):

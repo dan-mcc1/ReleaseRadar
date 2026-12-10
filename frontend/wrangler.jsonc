@@ -1,0 +1,22 @@
+{
+  // Cloudflare Workers deploy of the built SPA (dist/) plus worker/index.ts,
+  // which gives crawlers per-title link previews on /tv/:id and /movie/:id.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "releaseradar",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    // Unknown paths serve index.html with a 200, like the old Vercel rewrite.
+    "not_found_handling": "single-page-application",
+    // Only these reach the Worker; every other request is served straight from assets.
+    "run_worker_first": ["/tv/*", "/movie/*"]
+  },
+  "vars": {
+    "API_URL": "https://api.releaseradar.co"
+  },
+  "observability": {
+    "enabled": true
+  }
+}
