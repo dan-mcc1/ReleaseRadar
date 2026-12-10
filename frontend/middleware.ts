@@ -6,6 +6,8 @@
 // file's local imports at runtime (an import from ./server/ crashed every
 // /tv and /movie request with MIDDLEWARE_INVOCATION_FAILED). Keep it
 // self-contained: no imports.
+// Being replaced by the Cloudflare Worker in worker/ (helpers and tests now in
+// worker/preview.ts). Delete this file once the domain has moved off Vercel.
 
 export const config = {
   // Without this Vercel picks the deprecated edge runtime.
@@ -66,7 +68,7 @@ export default async function middleware(request: Request): Promise<Response | u
   }
 }
 
-// ── Pure helpers (exported for middleware.test.ts) ──
+// ── Pure helpers (copies of worker/preview.ts) ──
 
 export interface PreviewInput {
   kind: "tv" | "movie";
