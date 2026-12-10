@@ -322,7 +322,7 @@ class TestBreaker:
 
     def test_api_answers_503_while_open(self, client):
         from app.services.tmdb_client import TMDbUnavailable
-        with patch("app.routers.movies.fetch_movie_from_tmdb_cached",
+        with patch("app.services.title_doc_service.get",
                    side_effect=TMDbUnavailable("down")):
             r = client.get("/movies/123/info")
         assert r.status_code == 503

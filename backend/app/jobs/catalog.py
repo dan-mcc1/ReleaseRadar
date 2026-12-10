@@ -7,6 +7,7 @@ from app.services.streaming_notification_service import (
     send_user_streaming_alerts,
 )
 from app.services.trailer_notification_service import refresh_trailers, send_user_trailer_alerts
+from app.services.title_doc_service import refresh as refresh_doc
 from app.services.title_recs_service import refresh_title_recs
 from app.services.vote_update_service import update_all_vote_averages
 
@@ -102,5 +103,18 @@ def send_trailer_alerts(user_id: str, alerts: list[dict], key: str) -> None:
     db = SessionLocal()
     try:
         send_user_trailer_alerts(db, user_id, alerts, key)
+    finally:
+        db.close()
+
+
+@logged_task
+def refresh_title_doc(kind: str, tmdb_id: int) -> None:
+    """
+    Re-fetch one stored title page from TMDb. Queued by a page view that
+    found the stored copy over a day old. An upsert, so a retry is harmless.
+    """
+    db = SessionLocal()
+    try:
+        refresh_doc(db, kind, tmdb_id)
     finally:
         db.close()

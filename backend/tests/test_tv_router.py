@@ -2,6 +2,7 @@
 
 from unittest.mock import patch
 
+import httpx
 import pytest
 
 
@@ -39,13 +40,13 @@ class TestFullShowInfo:
             "images": {"logos": []},
         }
         with patch(
-            "app.routers.tv.fetch_show_from_tmdb_cached", return_value=tmdb_data
+            "app.services.title_doc_service.get", return_value=tmdb_data
         ):
             r = client.get("/tv/1396/full")
         assert r.status_code == 200
 
     def test_missing_show_returns_404(self, client):
-        with patch("app.routers.tv.fetch_show_from_tmdb_cached", return_value=None):
+        with patch("app.services.title_doc_service.get", side_effect=httpx.HTTPStatusError("404", request=httpx.Request("GET", "https://x"), response=httpx.Response(404, request=httpx.Request("GET", "https://x")))):
             r = client.get("/tv/1/full")
         assert r.status_code == 404
 
@@ -61,7 +62,7 @@ class TestFullShowInfo:
             },
         }
         with patch(
-            "app.routers.tv.fetch_show_from_tmdb_cached", return_value=tmdb_data
+            "app.services.title_doc_service.get", return_value=tmdb_data
         ):
             r = client.get("/tv/1/full")
         assert r.json()["logo_path"] == "/en.png"

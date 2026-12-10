@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.models.movie import Movie
 from app.services.media_serializers import _movie_query_options, serialize_movie
-from app.services.provider_utils import normalize_tmdb_watch_providers
+from app.services.title_doc_service import get_doc
 from app.services.tmdb_client import normalize_append
 from app.services.tmdb_movies import fetch_movie_from_tmdb_cached
 from app.core.http_cache import DETAIL_CACHE
@@ -37,23 +37,19 @@ async def full_movie_info(
     id: int,
     db: Session = Depends(get_db),
 ):
-    append = ",".join(
-        [
-            "watch/providers",
-            "credits",
-            "external_ids",
-            "recommendations",
-            "images",
-            "videos",
-            "release_dates",
-        ]
-    )
-    movie_data = await run_in_threadpool(fetch_movie_from_tmdb_cached, id, append)
+    return await run_in_threadpool(_full_movie_info, db, id)
+
+
+def _full_movie_info(db: Session, id: int) -> dict:
+    # The stored page (title_doc): no TMDb call unless it's never been fetched.
+    movie_data = get_doc(db, "movie", id)
     if not movie_data:
         raise HTTPException(status_code=404, detail="Show not found")
 
-    db_movie = await run_in_threadpool(
-        lambda: db.query(Movie).filter(Movie.id == id).first()
+    db_movie = (
+        db.query(Movie.backdrop_path, Movie.poster_path, Movie.logo_path)
+        .filter(Movie.id == id)
+        .first()
     )
     if db_movie:
         if db_movie.backdrop_path:
@@ -62,18 +58,5 @@ async def full_movie_info(
             movie_data["poster_path"] = db_movie.poster_path
         if db_movie.logo_path:
             movie_data["logo_path"] = db_movie.logo_path
-
-    if not movie_data.get("logo_path"):
-        logos = movie_data.get("images", {}).get("logos", [])
-        en_logos = [l for l in logos if l.get("iso_639_1") in ("en", None)]
-        if en_logos:
-            movie_data["logo_path"] = en_logos[0]["file_path"]
-        elif logos:
-            movie_data["logo_path"] = logos[0]["file_path"]
-
-    us_providers = movie_data.get("watch/providers", {}).get("results", {}).get("US")
-    if us_providers:
-        # Queries the Provider table — keep it off the event loop.
-        await run_in_threadpool(normalize_tmdb_watch_providers, us_providers, db=db)
 
     return movie_data

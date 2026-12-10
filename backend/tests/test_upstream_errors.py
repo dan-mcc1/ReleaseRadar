@@ -13,7 +13,7 @@ def _status_error(status: int) -> httpx.HTTPStatusError:
 
 
 def _get_full_show(client, error):
-    with patch("app.routers.tv.fetch_show_from_tmdb_cached", side_effect=error):
+    with patch("app.services.title_doc_service.get", side_effect=error):
         return client.get("/tv/123/full")
 
 

@@ -120,7 +120,7 @@ class TestMovieInfoRoute:
         db.commit()
         payload = {"id": 42, "title": "X", "poster_path": "/tmdb-poster.jpg", "images": {"logos": []}}
 
-        with patch("app.services.tmdb_movies.get", return_value=payload):
+        with patch("app.services.title_doc_service.get", return_value=payload):
             first = client.get("/movies/42/info").json()
             db.delete(movie)
             db.commit()

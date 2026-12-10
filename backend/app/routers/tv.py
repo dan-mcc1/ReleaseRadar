@@ -9,7 +9,7 @@ from app.models.episode import Episode
 from app.models.season import Season
 from app.models.show import Show
 from app.services.media_serializers import _show_query_options, serialize_show
-from app.services.provider_utils import normalize_tmdb_watch_providers
+from app.services.title_doc_service import get_doc
 from app.services.tmdb_client import normalize_append
 from app.services.tmdb_tv import (
     fetch_season_data_from_tmdb,
@@ -46,23 +46,19 @@ async def get_full_show_info(
     id: int,
     db: Session = Depends(get_db),
 ):
-    append = ",".join(
-        [
-            "watch/providers",
-            "credits",
-            "external_ids",
-            "recommendations",
-            "images",
-            "videos",
-            "content_ratings",
-        ]
-    )
-    show_data = await run_in_threadpool(fetch_show_from_tmdb_cached, id, append)
+    return await run_in_threadpool(_full_show_info, db, id)
+
+
+def _full_show_info(db: Session, id: int) -> dict:
+    # The stored page (title_doc): no TMDb call unless it's never been fetched.
+    show_data = get_doc(db, "tv", id)
     if not show_data:
         raise HTTPException(status_code=404, detail="Show not found")
 
-    db_show = await run_in_threadpool(
-        lambda: db.query(Show).filter(Show.id == id).first()
+    db_show = (
+        db.query(Show.backdrop_path, Show.poster_path, Show.logo_path)
+        .filter(Show.id == id)
+        .first()
     )
     if db_show:
         if db_show.backdrop_path:
@@ -74,28 +70,13 @@ async def get_full_show_info(
 
     # Merge cached season end_dates into the TMDB seasons array. TMDB doesn't
     # expose this; we compute it from stored episodes during nightly sync.
-    db_seasons = await run_in_threadpool(
-        lambda: db.query(Season.id, Season.end_date).filter(Season.show_id == id).all()
-    )
+    db_seasons = db.query(Season.id, Season.end_date).filter(Season.show_id == id).all()
     end_date_by_id = {sid: end for sid, end in db_seasons if end is not None}
     if end_date_by_id:
         for s in show_data.get("seasons", []):
             end = end_date_by_id.get(s.get("id"))
             if end is not None:
                 s["end_date"] = str(end)
-
-    if not show_data.get("logo_path"):
-        logos = show_data.get("images", {}).get("logos", [])
-        en_logos = [l for l in logos if l.get("iso_639_1") in ("en", None)]
-        if en_logos:
-            show_data["logo_path"] = en_logos[0]["file_path"]
-        elif logos:
-            show_data["logo_path"] = logos[0]["file_path"]
-
-    us_providers = show_data.get("watch/providers", {}).get("results", {}).get("US")
-    if us_providers:
-        # Queries the Provider table — keep it off the event loop.
-        await run_in_threadpool(normalize_tmdb_watch_providers, us_providers, db=db)
 
     return show_data
 
