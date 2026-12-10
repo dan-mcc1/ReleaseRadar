@@ -18,11 +18,8 @@ def _on_event_loop() -> bool:
         return False
 
 
-@pytest.mark.parametrize("path, router, fetch", [
-    ("/movies/550/info", "movies", "fetch_movie_from_tmdb_cached"),
-    ("/tv/1396/full", "tv", "fetch_show_from_tmdb_cached"),
-])
-def test_provider_normalisation_runs_off_the_event_loop(client, path, router, fetch):
+@pytest.mark.parametrize("path", ["/movies/550/info", "/tv/1396/full"])
+def test_provider_normalisation_runs_off_the_event_loop(client, path):
     # normalize_tmdb_watch_providers queries the Provider table.
     seen = []
 
@@ -36,8 +33,8 @@ def test_provider_normalisation_runs_off_the_event_loop(client, path, router, fe
             {"provider_id": 8, "provider_name": "Netflix", "logo_path": "/n.png"},
         ]}}},
     }
-    with patch(f"app.routers.{router}.{fetch}", return_value=payload), patch(
-        f"app.routers.{router}.normalize_tmdb_watch_providers",
+    with patch("app.services.title_doc_service.get", return_value=payload), patch(
+        "app.services.title_doc_service.normalize_tmdb_watch_providers",
         side_effect=recording_normalize,
     ):
         r = client.get(path)

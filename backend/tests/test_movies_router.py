@@ -2,6 +2,8 @@
 
 from unittest.mock import patch
 
+import httpx
+
 
 class TestGetMovieInfo:
     def test_returns_db_movie_when_present(self, client, seed_movie):
@@ -54,7 +56,7 @@ class TestFullMovieInfo:
             "images": {"logos": []},
         }
         with patch(
-            "app.routers.movies.fetch_movie_from_tmdb_cached", return_value=tmdb_data
+            "app.services.title_doc_service.get", return_value=tmdb_data
         ):
             r = client.get("/movies/42/info")
         body = r.json()
@@ -75,12 +77,12 @@ class TestFullMovieInfo:
             },
         }
         with patch(
-            "app.routers.movies.fetch_movie_from_tmdb_cached", return_value=tmdb_data
+            "app.services.title_doc_service.get", return_value=tmdb_data
         ):
             r = client.get("/movies/9/info")
         assert r.json()["logo_path"] == "/en.png"
 
     def test_missing_movie_returns_404(self, client):
-        with patch("app.routers.movies.fetch_movie_from_tmdb_cached", return_value=None):
+        with patch("app.services.title_doc_service.get", side_effect=httpx.HTTPStatusError("404", request=httpx.Request("GET", "https://x"), response=httpx.Response(404, request=httpx.Request("GET", "https://x")))):
             r = client.get("/movies/1/info")
         assert r.status_code == 404

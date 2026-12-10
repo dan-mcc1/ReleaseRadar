@@ -10,6 +10,7 @@ from app.jobs.base import logged_task
 from app.services.activity_service import delete_old_activity, lift_expired_moderation
 from app.services.cache_prune_service import prune_stale_cache
 from app.services.recommendation_service import delete_old_recommendations
+from app.services.title_doc_service import prune_unviewed
 
 logger = logging.getLogger(__name__)
 
@@ -48,10 +49,14 @@ def cleanup_activity() -> None:
 
 @logged_task
 def prune_cache() -> None:
-    """Delete stale cached titles nobody references. A no-op unless
-    CACHE_PRUNE_ENABLED is on."""
+    """Delete stored title pages nobody has viewed for 90 days, then stale
+    cached titles nobody references (that part is a no-op unless
+    CACHE_PRUNE_ENABLED is on)."""
     db = SessionLocal()
     try:
+        deleted_docs = prune_unviewed(db)
+        if deleted_docs:
+            logger.info("cache prune: removed %d unviewed title page(s)", deleted_docs)
         prune_stale_cache(db)
     finally:
         db.close()
