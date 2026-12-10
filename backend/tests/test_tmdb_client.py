@@ -3,10 +3,21 @@ Tests for app.services.tmdb_client — sync + async TMDb GET with retry.
 """
 
 import asyncio
+import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def fresh_gateway():
+    """Buckets, breaker and counters are process-wide; start each test clean."""
+    from app.services import tmdb_client
+    tmdb_client._reset_for_tests()
+    yield
+    tmdb_client._reset_for_tests()
 
 
 def _mock_response(status_code: int = 200, json_data=None, headers=None):
@@ -194,3 +205,280 @@ class TestRetryDelay:
 
     def test_no_header_uses_exponential_backoff(self):
         assert self._delay(None, attempt=3) == 8
+
+
+# ── The gateway: rate limit, shared back-off, breaker, coalescing, accounting ──
+
+
+def _real_response(status_code: int = 200, json_data=None, headers=None):
+    """A real httpx.Response, whose .json() decodes the body afresh each call."""
+    return httpx.Response(
+        status_code,
+        json=json_data if json_data is not None else {},
+        headers=headers or {},
+        request=httpx.Request("GET", "https://api.themoviedb.org/3/x"),
+    )
+
+
+class _InRequest:
+    """Run the body as if inside an API request (what makes a call interactive)."""
+
+    def __enter__(self):
+        from app.core.logging import RequestStats, request_stats
+        self.stats = RequestStats()
+        self._token = request_stats.set(self.stats)
+        return self.stats
+
+    def __exit__(self, *exc):
+        from app.core.logging import request_stats
+        request_stats.reset(self._token)
+
+
+class TestTokenBucket:
+    def test_waits_once_the_burst_is_spent(self):
+        from app.services.tmdb_client import _TokenBucket
+        bucket = _TokenBucket(rate=10, capacity=2)
+        assert bucket.reserve() == 0
+        assert bucket.reserve() == 0
+        # Third and fourth callers queue a tenth of a second apart.
+        assert bucket.reserve() == pytest.approx(0.1, abs=0.02)
+        assert bucket.reserve() == pytest.approx(0.2, abs=0.02)
+
+    def test_a_429_pauses_every_caller(self):
+        from app.services import tmdb_client
+        bad = _mock_response(429, headers={"Retry-After": "5"})
+        good = _mock_response(200, {"ok": True})
+        with patch.object(tmdb_client._sync_client, "get", side_effect=[bad, good]), \
+                patch("app.services.tmdb_client.time.sleep"):
+            tmdb_client.get("/x")
+        # Page loads draw from their own bucket, yet still wait out the 429.
+        assert tmdb_client._INTERACTIVE.bucket.reserve() == pytest.approx(5, abs=0.5)
+        assert tmdb_client.stats()["rate_limited"] == 1
+
+
+class TestInteractivePolicy:
+    def test_page_loads_retry_less_and_wait_less(self):
+        from app.services import tmdb_client
+        bad = _mock_response(503, headers={"Retry-After": "60"})
+        with _InRequest(), \
+                patch.object(tmdb_client._sync_client, "get", return_value=bad) as mock_get, \
+                patch("app.services.tmdb_client.time.sleep") as sleep_mock:
+            with pytest.raises(httpx.HTTPStatusError):
+                tmdb_client.get("/x")
+        assert mock_get.call_count == 3  # 1 + 2 retries, not 1 + 5
+        assert all(c.args[0] <= 5 for c in sleep_mock.call_args_list)
+
+    def test_background_jobs_keep_the_full_retries(self):
+        from app.services import tmdb_client
+        bad = _mock_response(503, headers={"Retry-After": "0"})
+        with patch.object(tmdb_client._sync_client, "get", return_value=bad) as mock_get, \
+                patch("app.services.tmdb_client.time.sleep"):
+            with pytest.raises(httpx.HTTPStatusError):
+                tmdb_client.get("/x")
+        assert mock_get.call_count == 6
+
+
+class TestBreaker:
+    def _fail_transport(self, tmdb_client, times):
+        with patch.object(tmdb_client._sync_client, "get",
+                          side_effect=httpx.ConnectError("down")):
+            for _ in range(times):
+                with pytest.raises(httpx.ConnectError):
+                    tmdb_client.get("/x")
+
+    def test_opens_after_five_failures_and_fails_fast(self):
+        from app.services import tmdb_client
+        self._fail_transport(tmdb_client, 5)
+        with patch.object(tmdb_client._sync_client, "get") as mock_get:
+            with pytest.raises(tmdb_client.TMDbUnavailable):
+                tmdb_client.get("/x")
+        mock_get.assert_not_called()
+        assert tmdb_client.stats()["breaker_rejected"] == 1
+
+    def test_closes_again_after_the_cooldown(self):
+        from app.services import tmdb_client
+        self._fail_transport(tmdb_client, 5)
+        later = time.monotonic() + tmdb_client._COOLDOWN_SECONDS + 1
+        good = _mock_response(200, {"ok": True})
+        with patch("app.services.tmdb_client.time.monotonic", return_value=later), \
+                patch.object(tmdb_client._sync_client, "get", return_value=good):
+            assert tmdb_client.get("/x") == {"ok": True}
+            assert tmdb_client.get("/x") == {"ok": True}
+
+    def test_not_found_is_not_a_failure(self):
+        from app.services import tmdb_client
+        missing = _mock_response(404)
+        with patch.object(tmdb_client._sync_client, "get", return_value=missing):
+            for _ in range(10):
+                with pytest.raises(httpx.HTTPStatusError):
+                    tmdb_client.get("/x")
+        tmdb_client._breaker.check()  # still closed
+
+    def test_async_calls_fail_fast_too(self):
+        from app.services import tmdb_client
+        self._fail_transport(tmdb_client, 5)
+        with pytest.raises(tmdb_client.TMDbUnavailable):
+            asyncio.run(tmdb_client.async_get("/x"))
+
+    def test_api_answers_503_while_open(self, client):
+        from app.services.tmdb_client import TMDbUnavailable
+        with patch("app.routers.movies.fetch_movie_from_tmdb_cached",
+                   side_effect=TMDbUnavailable("down")):
+            r = client.get("/movies/123/info")
+        assert r.status_code == 503
+        assert r.headers["retry-after"] == "30"
+
+
+class TestCoalescing:
+    def test_identical_requests_in_flight_share_one_call(self):
+        from app.services import tmdb_client
+        release = threading.Event()
+        calls = []
+
+        def slow_get(url, params=None):
+            calls.append(url)
+            release.wait(5)
+            return _real_response(200, {"title": "Dune"})
+
+        results = []
+        with patch.object(tmdb_client._sync_client, "get", side_effect=slow_get):
+            threads = [threading.Thread(target=lambda: results.append(tmdb_client.get("/movie/1")))
+                       for _ in range(3)]
+            for t in threads:
+                t.start()
+            # Let all three reach the gateway before TMDb "answers".
+            deadline = time.monotonic() + 5
+            while tmdb_client.stats()["coalesced"] < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            release.set()
+            for t in threads:
+                t.join(5)
+
+        assert len(calls) == 1
+        assert results == [{"title": "Dune"}] * 3
+        # Each caller got its own dict, so one modifying it can't affect another.
+        assert len({id(r) for r in results}) == 3
+
+    def test_different_params_are_separate_calls(self):
+        from app.services import tmdb_client
+        with patch.object(tmdb_client._sync_client, "get",
+                          side_effect=lambda url, params=None: _real_response(200, params)) as mock_get:
+            assert tmdb_client.get("/search", {"q": "a"}) == {"q": "a"}
+            assert tmdb_client.get("/search", {"q": "b"}) == {"q": "b"}
+        assert mock_get.call_count == 2
+
+
+class TestAccounting:
+    def test_request_stats_count_calls_and_time(self):
+        from app.services import tmdb_client
+        bad = _mock_response(500, headers={"Retry-After": "0"})
+        good = _mock_response(200, {"ok": True})
+        with _InRequest() as stats, \
+                patch.object(tmdb_client._sync_client, "get", side_effect=[bad, good]), \
+                patch("app.services.tmdb_client.time.sleep"):
+            tmdb_client.get("/x")
+        assert stats.tmdb_calls == 2
+        assert stats.tmdb_ms >= 0
+        assert tmdb_client.stats()["requests"] == 2
+        assert tmdb_client.stats()["retries"] == 1
+
+    def test_server_timing_reports_tmdb_calls(self, client):
+        from app.services import tmdb_client
+        good = _real_response(200, {"id": 987654, "title": "Seven"})
+        with patch.object(tmdb_client._sync_client, "get", return_value=good):
+            r = client.get("/movies/987654")
+        assert r.status_code == 200
+        assert 'tmdb;dur=' in r.headers["server-timing"]
+        assert 'desc="1 calls"' in r.headers["server-timing"]
+
+
+class TestReviewFixes:
+    def test_a_500_on_one_title_does_not_open_the_breaker(self):
+        from app.services import tmdb_client
+        broken = _mock_response(500, headers={"Retry-After": "0"})
+        with patch.object(tmdb_client._sync_client, "get", return_value=broken), \
+                patch("app.services.tmdb_client.time.sleep"):
+            for _ in range(10):
+                with pytest.raises(httpx.HTTPStatusError):
+                    tmdb_client.get("/tv/1")
+        tmdb_client._breaker.check()  # still closed
+
+    def test_gateway_errors_do_open_it(self):
+        from app.services import tmdb_client
+        down = _mock_response(503, headers={"Retry-After": "0"})
+        with patch.object(tmdb_client._sync_client, "get", return_value=down), \
+                patch("app.services.tmdb_client.time.sleep"):
+            for _ in range(5):
+                with pytest.raises(httpx.HTTPStatusError):
+                    tmdb_client.get("/x")
+        with pytest.raises(tmdb_client.TMDbUnavailable):
+            tmdb_client._breaker.check()
+
+    def test_page_load_gives_up_instead_of_queueing_long(self):
+        from app.services import tmdb_client
+        tmdb_client._pause(20)
+        with _InRequest(), patch.object(tmdb_client._sync_client, "get") as mock_get:
+            with pytest.raises(tmdb_client.TMDbUnavailable):
+                tmdb_client.get("/x")
+        mock_get.assert_not_called()
+        assert tmdb_client.stats()["shed"] == 1
+        # The refused call took no token from the page-load bucket.
+        assert tmdb_client._INTERACTIVE.bucket._tokens == pytest.approx(10, abs=0.01)
+
+    def test_jobs_wait_out_a_long_queue(self):
+        from app.services import tmdb_client
+        tmdb_client._pause(20)
+        good = _mock_response(200, {"ok": True})
+        with patch.object(tmdb_client._sync_client, "get", return_value=good), \
+                patch("app.services.tmdb_client.time.sleep") as sleep_mock:
+            assert tmdb_client.get("/x") == {"ok": True}
+        assert sleep_mock.call_args.args[0] == pytest.approx(20, abs=0.5)
+
+    def test_page_load_429_pauses_jobs_for_the_full_retry_after(self):
+        from app.services import tmdb_client
+        bad = _mock_response(429, headers={"Retry-After": "25"})
+        with _InRequest(), \
+                patch.object(tmdb_client._sync_client, "get", return_value=bad), \
+                patch("app.services.tmdb_client.time.sleep"):
+            with pytest.raises(tmdb_client.TMDbUnavailable):
+                tmdb_client.get("/x")  # its retry would queue 25 s: gives up
+        assert tmdb_client._BACKGROUND.bucket.reserve() == pytest.approx(25, abs=0.5)
+
+    def test_queued_calls_resume_spread_out_after_a_pause(self):
+        from app.services.tmdb_client import _TokenBucket, _pause
+        bucket = _TokenBucket(rate=10, capacity=1)
+        _pause(2)
+        waits = [bucket.reserve() for _ in range(3)]
+        assert waits[0] == pytest.approx(2, abs=0.05)
+        assert waits[1] - waits[0] == pytest.approx(0.1, abs=0.02)
+        assert waits[2] - waits[1] == pytest.approx(0.1, abs=0.02)
+
+    def test_page_loads_do_not_join_a_jobs_call(self):
+        from app.services import tmdb_client
+        release = threading.Event()
+
+        def slow_get(url, params=None):
+            release.wait(5)
+            return _real_response(200, {"ok": True})
+
+        with patch.object(tmdb_client._sync_client, "get", side_effect=slow_get) as mock_get:
+            job = threading.Thread(target=lambda: tmdb_client.get("/tv/1"))
+            job.start()
+            deadline = time.monotonic() + 5
+            while mock_get.call_count < 1 and time.monotonic() < deadline:
+                time.sleep(0.01)
+
+            def page_load():
+                with _InRequest():
+                    tmdb_client.get("/tv/1")
+
+            page = threading.Thread(target=page_load)
+            page.start()
+            while mock_get.call_count < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            release.set()
+            job.join(5)
+            page.join(5)
+
+        assert mock_get.call_count == 2
+        assert tmdb_client.stats()["coalesced"] == 0

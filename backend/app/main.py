@@ -76,6 +76,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.db.session import engine
 from app.jobs import start_job_queue, stop_job_queue
+from app.services.tmdb_client import TMDbUnavailable
 
 logger = logging.getLogger(__name__)
 
@@ -148,6 +149,16 @@ async def upstream_status_error(request: Request, exc: httpx.HTTPStatusError):
     return JSONResponse({"detail": "Upstream service error."}, status_code=502)
 
 
+@app.exception_handler(TMDbUnavailable)
+async def tmdb_unavailable(request: Request, exc: TMDbUnavailable):
+    """The TMDb gateway's breaker is open: fail fast rather than wait on it."""
+    return JSONResponse(
+        {"detail": "Movie and TV data is temporarily unavailable. Please try again shortly."},
+        status_code=503,
+        headers={"Retry-After": "30"},
+    )
+
+
 @app.exception_handler(httpx.TransportError)
 async def upstream_unreachable(request: Request, exc: httpx.TransportError):
     logger.warning("upstream unreachable (%s) for %s", type(exc).__name__, request.url.path)
@@ -196,11 +207,14 @@ async def log_request_time(request: Request, call_next):
     request_elapsed_ms.set(elapsed_ms)
 
     # Shown in the browser's Network tab (Timing): time on the server, and how
-    # much of it was SQL. Whatever else the browser reports is network.
-    response.headers["Server-Timing"] = (
+    # much of it was SQL and TMDb. Whatever else the browser reports is network.
+    timing = (
         f"total;dur={elapsed_ms:.1f}, "
         f'db;dur={stats.db_ms:.1f};desc="{queries} queries"'
     )
+    if stats.tmdb_calls or stats.tmdb_ms:
+        timing += f', tmdb;dur={stats.tmdb_ms:.1f};desc="{stats.tmdb_calls} calls"'
+    response.headers["Server-Timing"] = timing
     if _TIMING_ALLOW_ORIGIN:
         response.headers["Timing-Allow-Origin"] = _TIMING_ALLOW_ORIGIN
 
