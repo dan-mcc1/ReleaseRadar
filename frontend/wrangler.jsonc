@@ -8,7 +8,7 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    // Unknown paths serve index.html with a 200, like the old Vercel rewrite.
+    // Unknown paths serve index.html with a 200, so client-side routes load directly.
     "not_found_handling": "single-page-application",
     // Only these reach the Worker; every other request is served straight from assets.
     "run_worker_first": ["/tv/*", "/movie/*"]
