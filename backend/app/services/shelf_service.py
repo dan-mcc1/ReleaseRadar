@@ -10,6 +10,7 @@ from app.models.episode import Episode
 from app.models.episode_watched import EpisodeWatched
 from app.models.watched import Watched
 from app.db.session import SessionLocal, _is_sqlite
+from app.services.air_time import exact_air_at_iso
 from app.services.media_upsert import ensure_show_in_db, ensure_movie_in_db
 from app.services.media_serializers import (
     serialize_show_list,
@@ -366,6 +367,7 @@ def get_shelf_calendar(
                 "episode_number": ep.episode_number,
                 "name": ep.name,
                 "air_date": str(ep.air_date) if ep.air_date else None,
+                "air_at": exact_air_at_iso(ep.air_at, ep.air_date),
                 "runtime": ep.runtime,
                 "still_path": ep.still_path,
                 "overview": ep.overview,

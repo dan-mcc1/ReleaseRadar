@@ -117,20 +117,52 @@ class TestParseAirTime:
 # ── _air_datetime_utc ─────────────────────────────────────────────────────
 
 
+def _ep(air_date, air_at=None):
+    from app.models.episode import Episode
+    return Episode(air_date=air_date, air_at=air_at)
+
+
 class TestAirDatetimeUtc:
+    def test_prefers_the_episode_exact_time(self):
+        from app.services.episode_alert_service import _air_datetime_utc
+        from app.models.show import Show
+
+        s = Show(id=1, name="X", air_time="20:00", air_timezone="America/New_York")
+        exact = datetime(2026, 5, 26, 1, 30, tzinfo=dt_timezone.utc)  # 9:30 PM ET
+        assert _air_datetime_utc(s, _ep(date(2026, 5, 25), exact)) == exact
+
+    def test_exact_time_with_no_show_air_time(self):
+        """Streaming episodes TVmaze has a time for, on a show with none."""
+        from app.services.episode_alert_service import _air_datetime_utc
+        from app.models.show import Show
+
+        s = Show(id=1, name="X", air_time=None, air_timezone=None)
+        exact = datetime(2026, 5, 25, 7, 0, tzinfo=dt_timezone.utc)
+        assert _air_datetime_utc(s, _ep(date(2026, 5, 25), exact)) == exact
+
+    def test_exact_time_far_from_the_air_date_is_ignored(self):
+        """TMDb moved the episode after TVmaze was read: use the show time."""
+        from app.services.episode_alert_service import _air_datetime_utc
+        from app.models.show import Show
+
+        s = Show(id=1, name="X", air_time="20:00", air_timezone="America/New_York")
+        stale = datetime(2026, 5, 18, 0, 0, tzinfo=dt_timezone.utc)
+        assert _air_datetime_utc(s, _ep(date(2026, 5, 25), stale)) == datetime(
+            2026, 5, 26, 0, 0, tzinfo=dt_timezone.utc)
+
     def test_returns_none_when_no_air_time(self):
         from app.services.episode_alert_service import _air_datetime_utc
         from app.models.show import Show
 
         s = Show(id=1, name="X", air_time=None, air_timezone="America/New_York")
-        assert _air_datetime_utc(s, date(2026, 5, 25)) is None
+        assert _air_datetime_utc(s, _ep(date(2026, 5, 25))) is None
 
     def test_uses_show_timezone(self):
         from app.services.episode_alert_service import _air_datetime_utc
         from app.models.show import Show
 
         s = Show(id=1, name="X", air_time="20:00", air_timezone="America/New_York")
-        result = _air_datetime_utc(s, date(2026, 5, 25))
+        result = _air_datetime_utc(s, _ep(date(2026, 5, 25)))
         # 8 PM ET is 12 AM or 1 AM UTC depending on DST.
         assert result.tzinfo is dt_timezone.utc
 
@@ -139,7 +171,7 @@ class TestAirDatetimeUtc:
         from app.models.show import Show
 
         s = Show(id=1, name="X", air_time="20:00", air_timezone="Mars/Olympus_Mons")
-        result = _air_datetime_utc(s, date(2026, 5, 25))
+        result = _air_datetime_utc(s, _ep(date(2026, 5, 25)))
         assert result is not None
         assert result.tzinfo is dt_timezone.utc
 

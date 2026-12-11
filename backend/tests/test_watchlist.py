@@ -533,7 +533,7 @@ class TestSeasonFetchesOnAdd:
                                   "name": f"S{sn}E1", "air_date": None}]}
 
         with patch("app.services.media_upsert.fetch_show_from_tmdb", return_value=show_data), \
-             patch("app.services.media_upsert.fetch_show_air_time", return_value=(None, None)), \
+             patch("app.services.media_upsert.fetch_show_schedule", return_value=None), \
              patch("app.services.episode_service.get", side_effect=fake_get), \
              patch("app.services.streaming_notification_service.fetch_show_from_tmdb", return_value={}), \
              patch("app.services.trailer_notification_service.fetch_show_from_tmdb", return_value={}):

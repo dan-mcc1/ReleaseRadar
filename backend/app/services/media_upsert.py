@@ -15,14 +15,14 @@ from app.services.tmdb_movies import fetch_movie_from_tmdb
 from app.services.tmdb_tv import fetch_show_from_tmdb
 from app.services.provider_utils import collapse_us_providers
 from app.services.season_sync import drop_superseded_seasons
-from app.services.tvmaze_service import fetch_show_air_time
+from app.services.tvmaze_service import fetch_show_schedule
 from app.db.session import SessionLocal
 from app.db.upsert import insert_if_absent
 
 logger = logging.getLogger(__name__)
 
 # What ensure_show_in_db / populate_show_bg need from /tv/{id}. external_ids
-# lets fetch_show_air_time match TVmaze by id rather than by name.
+# lets fetch_show_schedule match TVmaze by id rather than by name.
 SHOW_APPEND = "watch/providers,images,content_ratings,external_ids"
 
 
@@ -377,7 +377,7 @@ def ensure_show_in_db(
     all_logos = show_data.get("images", {}).get("logos", [])
     english_logos = [l for l in all_logos if l.get("iso_639_1") == "en"]
     logo = english_logos[0]["file_path"] if english_logos else None
-    air_time, air_timezone = fetch_show_air_time(show_data)
+    tvmaze_id, air_time, air_timezone = fetch_show_schedule(show_data) or (None, None, None)
     certification = get_us_show_certification(show_data)
 
     show = Show(
@@ -399,6 +399,7 @@ def ensure_show_in_db(
         tracking_count=0,
         air_time=air_time,
         air_timezone=air_timezone,
+        tvmaze_id=tvmaze_id,
         vote_average=show_data.get("vote_average"),
         certification=certification,
         updated_at=datetime.now(timezone.utc),
@@ -492,7 +493,7 @@ def populate_show_bg(content_id: int) -> None:
         all_logos = show_data.get("images", {}).get("logos", [])
         english_logos = [l for l in all_logos if l.get("iso_639_1") == "en"]
         logo = english_logos[0]["file_path"] if english_logos else None
-        air_time, air_timezone = fetch_show_air_time(show_data)
+        schedule = fetch_show_schedule(show_data, show.tvmaze_id)
         certification = get_us_show_certification(show_data)
 
         show.name = show_data["name"]
@@ -510,8 +511,11 @@ def populate_show_bg(content_id: int) -> None:
         show.type = show_data.get("type")
         show.first_air_date = show_data.get("first_air_date") or None
         show.poster_path = show_data.get("poster_path")
-        show.air_time = air_time
-        show.air_timezone = air_timezone
+        if schedule:  # TVmaze failing keeps what the row has
+            tvmaze_id, show.air_time, show.air_timezone = schedule
+            if tvmaze_id and tvmaze_id != show.tvmaze_id:
+                show.tvmaze_id = tvmaze_id
+                show.air_times_synced_at = None  # the hourly air-time sync fills its episodes
         show.vote_average = show_data.get("vote_average")
         show.certification = certification
         show.updated_at = datetime.now(timezone.utc)

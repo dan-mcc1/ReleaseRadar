@@ -59,6 +59,9 @@ export type ShowWithCalendar = {
 
 export type Episode = {
   air_date: string;
+  // The exact UTC instant it airs (ISO), when TVmaze has one; otherwise the
+  // show's air_time applies.
+  air_at?: string | null;
   episode_number: number;
   episode_type: string;
   id: number;

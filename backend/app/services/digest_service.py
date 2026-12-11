@@ -14,6 +14,7 @@ from app.models.sent_premiere_alert import SentPremiereAlert
 from app.models.show import Show
 from app.models.watched import Watched
 from app.models.watchlist import Watchlist
+from app.services.air_time import episode_local_time
 from app.services.email_service import format_air_time
 
 # How long after a user's digest_hour they can still get that day's digest
@@ -91,7 +92,8 @@ def _build_items_for_window(db: Session, user_id: str, days: int, today: date | 
                     "title": f"{show.name} S{ep.season_number:02d}E{ep.episode_number:02d}"
                     + (f" — {ep.name}" if ep.name else ""),
                     "date": str(ep.air_date),
-                    "air_time": format_air_time(show.air_time, show.air_timezone),
+                    "air_time": format_air_time(*episode_local_time(
+                        ep.air_at, show.air_time, show.air_timezone, ep.air_date)),
                     "content_type": "tv",
                     "content_id": show.id,
                     "poster_path": show.poster_path,

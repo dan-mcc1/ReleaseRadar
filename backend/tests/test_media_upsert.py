@@ -257,8 +257,8 @@ class TestEnsureShowInDb:
         }
         with patch("app.services.media_upsert.fetch_show_from_tmdb",
                    return_value=show_data) as fetch, \
-             patch("app.services.media_upsert.fetch_show_air_time",
-                   return_value=("20:00", "America/New_York")):
+             patch("app.services.media_upsert.fetch_show_schedule",
+                   return_value=(5, "20:00", "America/New_York")):
             show = ensure_show_in_db(db, 8888)
             fetch.assert_called_once()
         db.commit()
@@ -267,6 +267,8 @@ class TestEnsureShowInDb:
         assert show.tracking_count == 0
         assert show.air_time == "20:00"
         assert show.air_timezone == "America/New_York"
+        assert show.tvmaze_id == 5
+        assert show.air_times_synced_at is None  # the hourly sync reads its episodes
         assert show.updated_at is not None
         assert db.query(Show).filter_by(id=8888).first() is not None
 
@@ -288,8 +290,8 @@ class TestEnsureShowInDb:
         }
         with patch("app.services.media_upsert.fetch_show_from_tmdb",
                    return_value=show_data), \
-             patch("app.services.media_upsert.fetch_show_air_time",
-                   return_value=(None, None)):
+             patch("app.services.media_upsert.fetch_show_schedule",
+                   return_value=None):
             ensure_show_in_db(db, 8887)
         db.commit()
         seasons = db.query(Season).filter_by(show_id=8887).all()
@@ -300,8 +302,8 @@ class TestEnsureShowInDb:
         from app.services.media_upsert import ensure_show_in_db
         with patch("app.services.media_upsert.fetch_show_from_tmdb",
                    return_value={"id": 1}), \
-             patch("app.services.media_upsert.fetch_show_air_time",
-                   return_value=(None, None)):
+             patch("app.services.media_upsert.fetch_show_schedule",
+                   return_value=None):
             with pytest.raises(ValueError, match="name"):
                 ensure_show_in_db(db, 1)
 
@@ -616,7 +618,7 @@ class TestPopulateShowBgEmptyDates:
             "content_ratings": {"results": []},
         }
         with patch("app.services.media_upsert.fetch_show_from_tmdb", return_value=show_data), \
-             patch("app.services.media_upsert.fetch_show_air_time", return_value=(None, None)), \
+             patch("app.services.media_upsert.fetch_show_schedule", return_value=None), \
              patch("app.services.episode_service.sync_show_episodes"):
             populate_show_bg(80002)
 
@@ -708,9 +710,9 @@ class TestShowAirTimeUsesExternalIds:
             "content_ratings": {"results": []},
             "external_ids": {"tvdb_id": 397041, "imdb_id": "tt11379026"},
         }
-        lookup = MagicMock(ok=True)
+        lookup = MagicMock(ok=True, status_code=200)
         lookup.json.return_value = {
-            "name": "Ghosts", "schedule": {"time": "20:30"},
+            "id": 77, "name": "Ghosts", "schedule": {"time": "20:30"},
             "network": {"country": {"timezone": "America/New_York"}},
         }
         with patch("app.services.media_upsert.fetch_show_from_tmdb",
@@ -724,6 +726,7 @@ class TestShowAirTimeUsesExternalIds:
         db.expire_all()
         row = db.query(Show).filter_by(id=80003).one()
         assert (row.air_time, row.air_timezone) == ("20:30", "America/New_York")
+        assert row.tvmaze_id == 77
 
 
 class TestUpsertSeasonsForShow:

@@ -1,4 +1,6 @@
 """Jobs that refresh cached TMDb data for titles people track."""
+import logging
+
 from app.config import settings
 from app.db.session import SessionLocal
 from app.jobs.base import logged_task
@@ -9,9 +11,12 @@ from app.services.streaming_notification_service import (
 )
 from app.services.trailer_notification_service import refresh_trailers, send_user_trailer_alerts
 from app.services import sync_service
+from app.services.air_time_sync_service import sync_air_times as sync_air_times_run
 from app.services.title_doc_service import refresh as refresh_doc
 from app.services.title_recs_service import refresh_title_recs
 from app.services.vote_update_service import update_all_vote_averages
+
+logger = logging.getLogger(__name__)
 
 
 @logged_task(max_execution_seconds=1800)
@@ -166,5 +171,21 @@ def refresh_title(kind: str, tmdb_id: int) -> None:
     db = SessionLocal()
     try:
         sync_service.refresh_title(db, kind, tmdb_id)
+    finally:
+        db.close()
+
+
+@logged_task(max_execution_seconds=1800)
+def sync_air_times() -> None:
+    """
+    Read exact episode air times from TVmaze for tracked shows it changed, or
+    that haven't been read yet, a batch per run (app/services/
+    air_time_sync_service.py). Writes only episode.air_at and the show's
+    TVmaze mapping, so a retry is harmless.
+    """
+    db = SessionLocal()
+    try:
+        counts = sync_air_times_run(db)
+        logger.info("air times: %s", counts)
     finally:
         db.close()

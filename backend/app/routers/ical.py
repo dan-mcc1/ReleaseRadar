@@ -20,7 +20,7 @@ from app.models.movie import Movie
 from app.models.show import Show
 from app.models.user import User
 from app.models.watchlist import Watchlist
-from app.services.air_time import air_datetime_utc
+from app.services.air_time import episode_air_utc
 from app.core.limiter import limiter
 
 logger = logging.getLogger(__name__)
@@ -192,7 +192,7 @@ def get_ical_feed(request: Request, token: str, db: Session = Depends(get_db)):
                 if ep.name:
                     summary += f" {ep.name}"
 
-                aired_at = air_datetime_utc(show.air_time, show.air_timezone, ep.air_date)
+                aired_at = episode_air_utc(ep.air_at, show.air_time, show.air_timezone, ep.air_date)
                 if aired_at is not None:
                     dtstart, dtend = _timed_event(aired_at, ep.runtime)
                 else:
