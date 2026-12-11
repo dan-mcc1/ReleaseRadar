@@ -51,7 +51,7 @@ CANONICAL_PROVIDER_MAP: dict[int, int] = {
     # Peacock
     143: 386,   # Peacock Premium (alternate ID) → Peacock
     387: 386,   # Peacock Premium → Peacock
-    613: 386,   # Peacock Premium Plus → Peacock
+    613: 9,     # Amazon Prime Video Free with Ads (was Freevee) → Prime Video. TMDb lists it only under "ads".
 
     # Plex  (444 "Plex" is not in DB; 538 "Plex" is canonical)
     444: 538,   # Plex (alternate ID) → Plex

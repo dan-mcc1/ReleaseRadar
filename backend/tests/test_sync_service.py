@@ -237,6 +237,20 @@ class TestRefresh:
         row = db.get(TitleSync, ("tv", 1396))
         assert sync_service._aware(row.next_refresh_at) == marked[0]
 
+    def test_ad_tier_listing_is_not_leaving(self, db):
+        """As the streaming alerts count it: a service listed only under "ads"
+        for a while hasn't left, and its return isn't news."""
+        _sync_row(db)
+        _refresh(db, _show(providers=(386,)))
+        ads_only = _show(providers=())
+        ads_only["watch/providers"]["results"]["US"]["ads"] = [
+            {"provider_id": 386, "provider_name": "Peacock", "logo_path": "/p.png"}]
+        _refresh(db, ads_only)
+        _refresh(db, _show(providers=(386,)))
+        assert _events(db) == []
+        _refresh(db, _show(providers=()))  # gone from both lists
+        assert [t for t, _ in _events(db)] == ["providers_changed"]
+
     def test_specials_and_blank_dates_raise_nothing(self, db):
         _sync_row(db)
         first = _show()

@@ -942,3 +942,131 @@ class TestTitlesTmdbNoLongerHas:
         assert "no longer on TMDb" in caplog.text
         db.expire_all()
         assert [p.movie_id for p in db.query(MovieProvider)] == [2]
+
+
+# ── Ad-supported tier, My services scoping, one summary push ──────────────
+
+
+def _with_ads(flatrate=(), ads=()):
+    us = _us(flatrate=flatrate)
+    us["ads"] = [{"provider_id": pid, "provider_name": n, "logo_path": f"/p{pid}.png"} for pid, n in ads]
+    return us
+
+
+def _my_services(db, uid, *pids):
+    from app.models.provider import Provider
+    from app.models.user_streaming_service import UserStreamingService
+    for pid in pids:
+        if db.get(Provider, pid) is None:
+            db.add(Provider(id=pid, name=f"P{pid}"))
+        db.add(UserStreamingService(user_id=uid, provider_id=pid))
+    db.commit()
+
+
+class TestAdTier:
+    def test_moving_to_the_ads_list_and_back_is_silent(self, db):
+        from app.services.streaming_notification_service import _diff_and_update_providers
+        from app.models.provider import MovieProvider
+
+        _seed_movie(db, mid=1)
+        assert _diff_and_update_providers(db, 1, "movie", _us(flatrate=[(386, "Peacock")])) == (["Peacock"], [])
+        db.commit()
+        # TMDb lists it under "ads" only: still on Peacock.
+        assert _diff_and_update_providers(db, 1, "movie", _with_ads(ads=[(386, "Peacock")])) == ([], [])
+        db.commit()
+        assert db.query(MovieProvider).filter_by(movie_id=1, provider_id=386).one().flatrate is True
+        # Back on the subscription list: nothing new.
+        assert _diff_and_update_providers(db, 1, "movie", _us(flatrate=[(386, "Peacock")])) == ([], [])
+
+    def test_ads_only_never_adds_a_service(self, db):
+        from app.services.streaming_notification_service import _diff_and_update_providers
+
+        _seed_movie(db, mid=1)
+        assert _diff_and_update_providers(db, 1, "movie", _with_ads(ads=[(386, "Peacock")])) == ([], [])
+
+    def test_prime_video_free_with_ads_is_not_peacock(self, db):
+        """TMDb's 613 is Amazon's free tier (once Freevee), not Peacock: a
+        title leaving Peacock while it's free on Prime Video has left."""
+        from app.services.streaming_notification_service import _diff_and_update_providers
+
+        _seed_movie(db, mid=1)
+        _diff_and_update_providers(db, 1, "movie", _us(flatrate=[(386, "Peacock")]))
+        db.commit()
+        fresh = _with_ads(ads=[(613, "Amazon Prime Video Free with Ads")])
+        assert _diff_and_update_providers(db, 1, "movie", fresh) == ([], ["Peacock"])
+
+    def test_leaving_both_lists_is_still_a_removal(self, db):
+        from app.services.streaming_notification_service import _diff_and_update_providers
+
+        _seed_movie(db, mid=1)
+        _diff_and_update_providers(db, 1, "movie", _us(flatrate=[(386, "Peacock")]))
+        db.commit()
+        _diff_and_update_providers(db, 1, "movie", _with_ads(ads=[(386, "Peacock")]))
+        db.commit()
+        assert _diff_and_update_providers(db, 1, "movie", _us()) == ([], ["Peacock"])
+
+
+class TestMyServicesScope:
+    def _run(self, db, before, after):
+        from app.services import streaming_notification_service as svc
+        from app.models.provider import Provider, MovieProvider
+
+        for pid, name in before:
+            if db.get(Provider, pid) is None:
+                db.add(Provider(id=pid, name=name))
+            db.add(MovieProvider(movie_id=1, provider_id=pid, flatrate=True))
+        db.commit()
+        with patch.object(svc, "_fetch_fresh_us_providers", return_value=_us(flatrate=after)), \
+             patch("app.services.streaming_notification_service.send_streaming_alert_email") as email:
+            svc.refresh_streaming_providers(db)
+        return {c.kwargs["uid"]: c.args[2] for c in email.call_args_list}
+
+    def test_only_changes_to_the_users_services(self, db):
+        _seed_movie(db, mid=1, title="Dune")
+        _seed_user(db, uid="has-netflix", email="a@t.com")
+        _seed_user(db, uid="has-hulu", email="b@t.com")
+        _seed_user(db, uid="no-services", email="c@t.com")
+        for uid in ("has-netflix", "has-hulu", "no-services"):
+            _watchlist(db, uid, 1, "movie")
+        _my_services(db, "has-netflix", 8)
+        _my_services(db, "has-hulu", 15)
+
+        sent = self._run(db, before=[(9, "Amazon Prime Video")],
+                         after=[(8, "Netflix"), (337, "Disney Plus")])
+        assert sent["has-netflix"][0]["added"] == ["Netflix"]
+        assert sent["has-netflix"][0]["removed"] == []
+        assert "has-hulu" not in sent  # nothing changed on Hulu
+        assert sent["no-services"][0]["added"] == ["Disney Plus", "Netflix"]
+        assert sent["no-services"][0]["removed"] == ["Amazon Prime Video"]
+
+    def test_live_tv_changes_reach_only_people_who_picked_them(self, db):
+        _seed_movie(db, mid=1, title="John Wick")
+        _seed_user(db, uid="has-fubo", email="a@t.com")
+        _seed_user(db, uid="no-services", email="b@t.com")
+        for uid in ("has-fubo", "no-services"):
+            _watchlist(db, uid, 1, "movie")
+        _my_services(db, "has-fubo", 257)
+
+        sent = self._run(db, before=[], after=[(257, "fuboTV")])
+        assert sent["has-fubo"][0]["added"] == ["fuboTV"]
+        assert "no-services" not in sent
+
+
+class TestSummaryPush:
+    def test_several_titles_get_one_push(self, db):
+        from app.services import streaming_notification_service as svc
+
+        alerts = [
+            {"title": f"T{i}", "content_type": "movie", "content_id": i, "poster_path": None,
+             "added": ["Netflix"], "removed": []}
+            for i in range(1, 6)
+        ]
+        _seed_user(db, uid="u1", email_notifications=False, push_notifications_enabled=True)
+        with patch("app.services.streaming_notification_service.push_notification") as push:
+            svc.send_user_streaming_alerts(db, "u1", alerts, "k")
+        push.assert_called_once()
+        kw = push.call_args.kwargs
+        assert kw["title"] == "Streaming updates for 5 titles"
+        assert kw["body"].startswith("T1: now on Netflix; T2: now on Netflix; T3")
+        assert kw["body"].endswith("and 2 more")
+        assert "content_id" not in kw
