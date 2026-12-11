@@ -28,7 +28,7 @@ function isPersisted(queryKey: QueryKey) {
 const PERSIST_MAX_AGE = 24 * 60 * 60 * 1000;
 
 // Bump when a saved query's data changes shape; older copies are discarded.
-const BUSTER = "calendar-v1";
+const BUSTER = "calendar-v2"; // v2: episodes carry air_at
 
 // A database of its own, so signing out can clear it in one call.
 const store =

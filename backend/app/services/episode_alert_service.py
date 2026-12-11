@@ -1,7 +1,8 @@
 """Episode air-time push alerts.
 
-For each tracked show with a known `air_time`, computes the UTC air datetime
-of upcoming episodes and pushes to each opted-in tracker
+For upcoming episodes with a known air time (the episode's exact `air_at`
+from TVmaze, else the show's `air_time`), computes the UTC air datetime and
+pushes to each opted-in tracker
 `episode_alert_lead_minutes` ahead of that moment.
 
 Once an hour the dispatch_episode_alerts job (app/jobs/notifications.py)
@@ -16,6 +17,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone as dt_timezone
 
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -25,7 +27,7 @@ from app.models.sent_episode_alert import SentEpisodeAlert
 from app.models.show import Show
 from app.models.user import User
 from app.models.watchlist import Watchlist
-from app.services.air_time import air_datetime_utc
+from app.services.air_time import episode_air_utc
 from app.services.push_service import push_notification, tmdb_poster_url
 
 logger = logging.getLogger(__name__)
@@ -46,8 +48,8 @@ class PlannedAlert:
     lead: int
 
 
-def _air_datetime_utc(show: Show, air_date: date) -> datetime | None:
-    return air_datetime_utc(show.air_time, show.air_timezone, air_date)
+def _air_datetime_utc(show: Show, ep: Episode) -> datetime | None:
+    return episode_air_utc(ep.air_at, show.air_time, show.air_timezone, ep.air_date)
 
 
 def _trackers_by_show(db: Session, show_ids: list[int]) -> dict[int, set[str]]:
@@ -110,12 +112,15 @@ def plan_episode_alerts(
     rows = (
         db.query(Episode, Show)
         .join(Show, Show.id == Episode.show_id)
-        .filter(Episode.air_date.in_(candidate_dates), Show.air_time.isnot(None))
+        .filter(
+            Episode.air_date.in_(candidate_dates),
+            or_(Show.air_time.isnot(None), Episode.air_at.isnot(None)),
+        )
         .all()
     )
     eligible_by_show: dict[int, list[tuple[Episode, datetime]]] = defaultdict(list)
     for ep, show in rows:
-        air_dt = _air_datetime_utc(show, ep.air_date)
+        air_dt = _air_datetime_utc(show, ep)
         if air_dt is not None and air_from <= air_dt < air_to:
             eligible_by_show[show.id].append((ep, air_dt))
     if not eligible_by_show:

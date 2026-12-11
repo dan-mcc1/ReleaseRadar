@@ -5,8 +5,9 @@ import { apiFetch } from "../utils/apiFetch";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  airInstant,
-  formatAirTimeToLocal,
+  episodeAirInstant,
+  formatEpisodeAirTime,
+  hasAirTime,
   type CalendarItem,
 } from "../utils/calendarUtils";
 import { setCalendarItemWatched } from "../hooks/useChunkedCalendar";
@@ -19,9 +20,7 @@ interface Props {
 // When a timed TV item airs, in ms since the epoch (0 if unknown).
 function airMillis(item: CalendarItem): number {
   if (item.type !== "tv") return 0;
-  return (
-    airInstant(item.air_date, item.showData.air_time, item.showData.air_timezone)?.getTime() ?? 0
-  );
+  return episodeAirInstant(item)?.getTime() ?? 0;
 }
 
 function RuntimeBadge({ minutes }: { minutes: number | null | undefined }) {
@@ -139,11 +138,7 @@ function ItemCard({ item }: ItemCardProps) {
     if (airDate < todayStr) return true;
     if (airDate > todayStr) return false;
     // Same day: released once its air time has passed, if it has one.
-    const aired = airInstant(
-      airDate,
-      tvItem.showData.air_time,
-      tvItem.showData.air_timezone,
-    );
+    const aired = episodeAirInstant(tvItem);
     return !aired || aired.getTime() <= Date.now();
   })();
 
@@ -302,12 +297,12 @@ export default function DayScheduleView({ items }: Props) {
 
   const allDayItems = items.filter((item) => {
     if (item.type === "movie") return true;
-    return !item.showData.air_time;
+    return !hasAirTime(item);
   });
 
   const timedItems = items.filter((item) => {
     if (item.type === "movie") return false;
-    return !!item.showData.air_time;
+    return hasAirTime(item);
   });
 
   // By when they air, not by clock time: shows in different zones mix.
@@ -317,11 +312,7 @@ export default function DayScheduleView({ items }: Props) {
   for (const item of timedItems) {
     const label =
       item.type === "tv"
-        ? (formatAirTimeToLocal(
-            item.showData.air_time,
-            item.showData.air_timezone,
-            item.air_date,
-          ) ?? "")
+        ? (formatEpisodeAirTime(item) ?? "")
         : "";
     const existing = timedGroups.find((g) => g.label === label);
     if (existing) existing.items.push(item);

@@ -1342,7 +1342,7 @@ class TestImportTmdbFetching:
 
         with patch.object(ir, "_find_tmdb_result", return_value=(1399, "tv")), \
              patch("app.services.tmdb_tv.get", return_value=_tmdb_show(1399)) as get, \
-             patch("app.services.media_upsert.fetch_show_air_time", return_value=(None, None)), \
+             patch("app.services.media_upsert.fetch_show_schedule", return_value=None), \
              patch.object(ir, "maybe_sync_show_episodes", return_value=None):
             r = _csv_upload(client, "Name,Year\nGame of Thrones,2011\n")
 

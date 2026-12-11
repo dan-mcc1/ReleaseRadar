@@ -18,7 +18,7 @@ import {
   episodeCode,
   episodeTag,
   episodeTitle,
-  formatAirTimeToLocal,
+  formatEpisodeAirTime,
   groupItemsByShow,
   itemDate,
 } from "../../utils/calendarUtils";
@@ -72,11 +72,7 @@ function formatRuntime(minutes: number): string {
 }
 
 function airTime(item: TvItem): string | null {
-  return formatAirTimeToLocal(
-    item.showData.air_time,
-    item.showData.air_timezone,
-    item.air_date,
-  );
+  return formatEpisodeAirTime(item);
 }
 
 function episodePath(item: TvItem): string {

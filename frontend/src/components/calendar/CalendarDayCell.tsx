@@ -4,7 +4,7 @@ import { toLocalISODate } from "../../utils/date";
 import {
   episodeCode,
   episodeTag,
-  formatAirTimeToLocal,
+  formatEpisodeAirTime,
   groupItemsByShow,
 } from "../../utils/calendarUtils";
 import type { CalendarItem, DayItem, TvItem } from "../../utils/calendarUtils";
@@ -48,11 +48,7 @@ function Tile({ items }: { items: CalendarItem[] }) {
     const code = episodeCode(episodes);
     badge = code ?? `${items.length} episodes`;
     extra = stacked ? null : (episodeTag(episodes)?.short ?? null);
-    time = formatAirTimeToLocal(
-      first.showData.air_time,
-      first.showData.air_timezone,
-      first.air_date,
-    );
+    time = formatEpisodeAirTime(first);
   }
 
   return (

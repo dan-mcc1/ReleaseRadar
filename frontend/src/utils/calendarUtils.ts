@@ -269,14 +269,20 @@ function knownZone(timeZone: string | null | undefined): string {
 }
 
 /**
- * The instant an episode airs: airDate ("YYYY-MM-DD") at time24 ("HH:MM")
- * on sourceTimeZone's clock. Null without a usable time or date.
+ * The instant an episode airs: its exact instant (airAt, ISO, from TVmaze)
+ * when it has one, else airDate ("YYYY-MM-DD") at time24 ("HH:MM") on
+ * sourceTimeZone's clock. Null without a usable time or date.
  */
 export function airInstant(
   airDate: string | null | undefined,
   time24: string | null | undefined,
   sourceTimeZone: string | null | undefined,
+  airAt?: string | null,
 ): Date | null {
+  if (airAt) {
+    const exact = new Date(airAt);
+    if (!Number.isNaN(exact.getTime())) return exact;
+  }
   if (!airDate || !time24) return null;
   const [year, month, day] = airDate.split("-").map(Number);
   const [hour, minute = 0] = time24.split(":").map(Number);
@@ -307,14 +313,41 @@ export function formatAirTimeToLocal(
   time24: string | null | undefined,
   sourceTimeZone: string | null | undefined,
   airDate?: string | null,
+  airAt?: string | null,
 ): string | null {
   const date = airDate || toLocalISODate(new Date());
-  const instant = airInstant(date, time24, sourceTimeZone);
+  const instant = airInstant(date, time24, sourceTimeZone, airAt);
   if (!instant) return null;
   const time = localTimeFormatter.format(instant);
   return toLocalISODate(instant) === date
     ? time
     : `${time} ${localWeekdayFormatter.format(instant)}`;
+}
+
+type TimedEpisode = {
+  air_date?: string | null;
+  air_at?: string | null;
+  showData: Pick<Show, "air_time" | "air_timezone">;
+};
+
+/** When a calendar episode airs: its own exact time, else the show's. */
+export function episodeAirInstant(ep: TimedEpisode): Date | null {
+  return airInstant(ep.air_date, ep.showData.air_time, ep.showData.air_timezone, ep.air_at);
+}
+
+/** formatAirTimeToLocal for a calendar episode. */
+export function formatEpisodeAirTime(ep: TimedEpisode): string | null {
+  return formatAirTimeToLocal(
+    ep.showData.air_time,
+    ep.showData.air_timezone,
+    ep.air_date,
+    ep.air_at,
+  );
+}
+
+/** Whether a calendar episode has a time at all (else it's all-day). */
+export function hasAirTime(ep: TimedEpisode): boolean {
+  return !!(ep.air_at || ep.showData.air_time);
 }
 
 export function countUpcomingThisMonth(

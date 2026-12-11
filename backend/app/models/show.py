@@ -24,6 +24,11 @@ class Show(Base):
     tracking_count = Column(Integer)
     air_time = Column(String, nullable=True)
     air_timezone = Column(String, nullable=True)
+    # The show's TVmaze id, and when its episodes' air times were last read
+    # from TVmaze (app/services/air_time_sync_service.py). Null synced_at
+    # means not yet: the hourly air-time sync picks it up.
+    tvmaze_id = Column(Integer, nullable=True, index=True)
+    air_times_synced_at = Column(DateTime(timezone=True), nullable=True)
     vote_average = Column(Float, nullable=True)
     certification = Column(String, nullable=True)
     updated_at = Column(DateTime(timezone=True), nullable=True)

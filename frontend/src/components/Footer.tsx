@@ -80,8 +80,10 @@ export default function Footer() {
           </div>
 
           {/* Data attribution: TMDb's terms require its logo, JustWatch's
-              require a credit wherever its streaming data is shown. Served
-              from /public because TMDb's hosted logo URLs change. */}
+              require a credit wherever its streaming data is shown, and
+              TVmaze's air times are CC BY-SA, which requires a credit and
+              link. Served from /public because TMDb's hosted logo URLs
+              change. */}
           <div className="flex items-center gap-3 text-caption text-neutral-400">
             <a
               href="https://www.themoviedb.org"
@@ -107,6 +109,25 @@ export default function Footer() {
               >
                 JustWatch
               </a>
+              . Air times by{" "}
+              <a
+                href="https://www.tvmaze.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-neutral-200 hover:text-white transition-colors"
+              >
+                TVmaze
+              </a>{" "}
+              (
+              <a
+                href="https://creativecommons.org/licenses/by-sa/4.0/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-white transition-colors"
+              >
+                CC BY-SA
+              </a>
+              )
             </span>
           </div>
         </div>

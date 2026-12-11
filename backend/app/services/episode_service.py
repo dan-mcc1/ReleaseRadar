@@ -147,6 +147,15 @@ def _stored_episode_keys(db: Session, show_id: int) -> tuple[set[int], set[tuple
     return ids, positions
 
 
+def _air_times_due(db: Session, show_id: int, moved: bool = False) -> None:
+    """New episodes (or moved air dates) need their exact air times: clear the
+    show's air_times_synced_at so the hourly air-time sync reads it again."""
+    if moved or any(isinstance(o, Episode) for o in db.new):
+        db.query(Show).filter(
+            Show.id == show_id, Show.air_times_synced_at.isnot(None)
+        ).update({Show.air_times_synced_at: None}, synchronize_session=False)
+
+
 def sync_season_episodes(db: Session, show_id: int, season_number: int):
     """
     Fetch all episodes for a single season from TMDB and upsert into the
@@ -208,6 +217,7 @@ def sync_season_episodes(db: Session, show_id: int, season_number: int):
             )
         )
 
+    _air_times_due(db, show_id)
     db.flush()
     _update_season_end_date(db, show_id, season_number)
     db.commit()
@@ -282,6 +292,7 @@ def sync_show_episodes(db: Session, show_id: int):
             existing_ids.add(ep_id)
             existing_positions.add((season_number, ep_num))
 
+    _air_times_due(db, show_id)
     db.flush()
     for sn in season_numbers:
         _update_season_end_date(db, show_id, sn)
@@ -384,6 +395,7 @@ def get_or_create_episode(
     )
     db.add(episode)
     try:
+        _air_times_due(db, show_id)
         db.flush()
         _update_season_end_date(db, show_id, season_number)
         db.commit()
@@ -547,6 +559,7 @@ def refresh_episodes_for_show(db: Session, show_id: int):
     existing_by_pos = {(ep.season_number, ep.episode_number): ep for ep in existing_rows}
 
     changed = False
+    dates_moved = False
     for sn in seasons_to_refresh:
         season_data = season_results.get(sn)
         if not season_data:
@@ -579,6 +592,8 @@ def refresh_episodes_for_show(db: Session, show_id: int):
                     or row.vote_average != new_vote
                     or row.episode_type != new_type
                 ):
+                    if str(row.air_date) != str(new_air_date):
+                        dates_moved = True
                     row.air_date = new_air_date
                     row.name = new_name
                     row.overview = new_overview
@@ -610,6 +625,7 @@ def refresh_episodes_for_show(db: Session, show_id: int):
                 changed = True
 
     if changed:
+        _air_times_due(db, show_id, moved=dates_moved)
         db.flush()
         for sn in seasons_to_refresh:
             _update_season_end_date(db, show_id, sn)

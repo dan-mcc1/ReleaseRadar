@@ -4,6 +4,7 @@ from sqlalchemy import (
     Integer,
     String,
     Date,
+    DateTime,
     Text,
     Float,
     ForeignKey,
@@ -23,6 +24,10 @@ class Episode(Base):
     name = Column(String)
     overview = Column(Text)
     air_date = Column(Date, nullable=True)
+    # The exact instant it airs, from TVmaze's airstamp (app/services/
+    # air_time_sync_service.py). Null when TVmaze has no time for it; readers
+    # then fall back to the show's air_time (app/services/air_time.py).
+    air_at = Column(DateTime(timezone=True), nullable=True)
     runtime = Column(Integer, nullable=True)
     still_path = Column(String, nullable=True)
     vote_average = Column(Float, nullable=True)
@@ -34,4 +39,5 @@ class Episode(Base):
         ),
         Index("ix_episode_show_air_date", "show_id", "air_date"),
         Index("ix_episode_air_date", "air_date"),
+        Index("ix_episode_air_at", "air_at"),
     )

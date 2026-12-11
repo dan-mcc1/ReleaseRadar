@@ -11,6 +11,7 @@ from app.models.currently_watching import CurrentlyWatching
 from app.models.watched import Watched
 from app.models.show import Show
 from app.models.movie import Movie
+from app.services.air_time import exact_air_at_iso
 from app.services.media_serializers import (
     serialize_show_calendar,
     serialize_movie_calendar,
@@ -111,6 +112,7 @@ def get_calendar(
                 Episode.episode_number,
                 Episode.name,
                 Episode.air_date,
+                Episode.air_at,
                 Episode.runtime,
                 Episode.still_path,
                 Episode.overview,
@@ -139,6 +141,7 @@ def get_calendar(
                     Episode.episode_number,
                     Episode.name,
                     Episode.air_date,
+                    Episode.air_at,
                     Episode.runtime,
                     Episode.still_path,
                     Episode.overview,
@@ -173,6 +176,9 @@ def get_calendar(
                     "episode_number": ep.episode_number,
                     "name": ep.name,
                     "air_date": str(ep.air_date) if ep.air_date else None,
+                    # The exact UTC instant when TVmaze has one; otherwise the
+                    # client uses the show's air_time.
+                    "air_at": exact_air_at_iso(ep.air_at, ep.air_date),
                     "runtime": ep.runtime,
                     "still_path": ep.still_path,
                     "overview": ep.overview,
