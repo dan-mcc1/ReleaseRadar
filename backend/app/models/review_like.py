@@ -7,7 +7,7 @@ class ReviewLike(Base):
     __tablename__ = "review_like"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    user_id = Column(String, ForeignKey("user.id"), index=True)
+    user_id = Column(String, ForeignKey("user.id"))
     review_id = Column(Integer, ForeignKey("review.id", ondelete="CASCADE"), index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 

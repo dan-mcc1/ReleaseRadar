@@ -18,10 +18,10 @@ class Friendship(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     requester_id = Column(
-        String, ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True
+        String, ForeignKey("user.id", ondelete="CASCADE"), nullable=False
     )
     addressee_id = Column(
-        String, ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True
+        String, ForeignKey("user.id", ondelete="CASCADE"), nullable=False
     )
     status = Column(String, nullable=False, default="pending")
     message = Column(String(200), nullable=True)

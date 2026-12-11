@@ -18,7 +18,7 @@ class EpisodeWatched(Base):
     __tablename__ = "episode_watched"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    user_id = Column(String, ForeignKey("user.id", ondelete="CASCADE"), index=True)
+    user_id = Column(String, ForeignKey("user.id", ondelete="CASCADE"))
     show_id = Column(Integer, ForeignKey("show.id", ondelete="CASCADE"))
     episode_id = Column(Integer, ForeignKey("episode.id", ondelete="SET NULL"), nullable=True)
     season_number = Column(Integer)
@@ -35,6 +35,8 @@ class EpisodeWatched(Base):
             "episode_number",
             name="uq_episode_watched_user_episode",
         ),
-        Index("ix_episode_watched_user_show", "user_id", "show_id"),
         Index("ix_episode_watched_show", "show_id"),
+        # Deleting an episode nulls this column; without the index each
+        # deleted episode scans the table.
+        Index("ix_episode_watched_episode_id", "episode_id"),
     )

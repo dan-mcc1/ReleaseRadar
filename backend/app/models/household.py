@@ -55,7 +55,7 @@ class HouseholdItem(Base):
 
     id = Column(Integer, primary_key=True)
     household_id = Column(
-        Integer, ForeignKey("household.id", ondelete="CASCADE"), nullable=False, index=True
+        Integer, ForeignKey("household.id", ondelete="CASCADE"), nullable=False
     )
     content_type = Column(String, nullable=False)  # 'movie' | 'tv'
     content_id = Column(Integer, nullable=False)

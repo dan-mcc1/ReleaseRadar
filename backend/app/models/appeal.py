@@ -7,7 +7,7 @@ class Appeal(Base):
     __tablename__ = "appeal"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    user_id = Column(String, nullable=False, index=True)
+    user_id = Column(String, nullable=False)
     appeal_type = Column(String, nullable=False)  # "suspension" or "ban"
     message = Column(Text, nullable=False)
     request_unsilence = Column(Boolean, default=False, server_default="false", nullable=False)

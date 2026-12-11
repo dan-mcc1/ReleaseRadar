@@ -384,6 +384,19 @@ def get_user_collection_overview(db: Session, user_id: str) -> dict:
         else_=0,
     )
 
+    # The collections containing a movie the user has watched, found from
+    # their watched movies through ix_collection_movie_movie_id. Without it
+    # the aggregate below groups every part of every collection in the
+    # catalog before HAVING throws nearly all of them away.
+    touched = select(CollectionMovie.collection_id).join(
+        Watched,
+        and_(
+            Watched.content_id == CollectionMovie.movie_id,
+            Watched.user_id == user_id,
+            Watched.content_type == "movie",
+        ),
+    )
+
     progress_rows = db.execute(
         select(
             Collection,
@@ -393,6 +406,7 @@ def get_user_collection_overview(db: Session, user_id: str) -> dict:
         .join(CollectionMovie, CollectionMovie.collection_id == Collection.id)
         .join(Movie, Movie.id == CollectionMovie.movie_id)
         .outerjoin(watched_subq, watched_subq.c.content_id == CollectionMovie.movie_id)
+        .where(Collection.id.in_(touched))
         .group_by(Collection.id)
         .having(func.sum(watched_released_flag) > 0)
     ).all()

@@ -53,4 +53,5 @@ class Notification(Base):
         # Powers the badge count and inbox queries — partial-style composite.
         Index("ix_notification_user_unread", "user_id", "read_at"),
         Index("ix_notification_user_created", "user_id", "created_at"),
+        Index("ix_notification_episode_id", "episode_id"),
     )

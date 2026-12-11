@@ -17,7 +17,7 @@ class SeasonRating(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(
-        String, ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True
+        String, ForeignKey("user.id", ondelete="CASCADE"), nullable=False
     )
     show_id = Column(
         Integer, ForeignKey("show.id", ondelete="CASCADE"), nullable=False

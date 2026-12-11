@@ -40,8 +40,7 @@ class Collection(Base):
 
 
 class CollectionMovie(Base):
-    """Unused right now — parts come from TMDb on demand. Kept in case we
-    decide to cache parts locally later."""
+    """A collection's parts, filled by the nightly collection sync."""
 
     __tablename__ = "collection_movie"
 
@@ -50,7 +49,8 @@ class CollectionMovie(Base):
         ForeignKey("collection.id", ondelete="CASCADE"),
         primary_key=True,
     )
-    movie_id = Column(Integer, primary_key=True)
+    # The key leads on collection_id; this finds the collections a movie is in.
+    movie_id = Column(Integer, primary_key=True, index=True)
     sort_order = Column(Integer, nullable=False, default=0)
 
     collection = relationship("Collection", back_populates="parts")

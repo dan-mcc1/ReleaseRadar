@@ -416,6 +416,58 @@ class TestGetUserCollectionOverview:
         assert result["finished"][0]["id"] == 10
         assert result["in_progress"] == []
 
+    def test_only_collections_with_a_watched_released_part(
+        self, db, user_and_collection
+    ):
+        """Progress counts every part of each touched collection, and leaves
+        out collections the user hasn't watched a released part of: untouched
+        ones, ones touched only through an upcoming part, ones only someone
+        else watched."""
+        from app.models.collection import Collection, CollectionMovie
+        from app.models.movie import Movie
+        from app.models.user import User
+        from app.models.watched import Watched
+        from app.services.collection_service import get_user_collection_overview
+
+        today = date.today()
+        db.add(User(id="test-uid-2", username="bob", email="b@test.com"))
+        db.add_all([
+            Collection(id=20, name="Shared Part Saga", size=2),
+            Collection(id=30, name="Untouched", size=1),
+            Collection(id=40, name="Only Upcoming", size=1),
+            Collection(id=50, name="Bob's", size=1),
+        ])
+        db.add_all([
+            Movie(id=201, title="Other Part", status="Released",
+                  release_date=today - timedelta(days=100)),
+            Movie(id=301, title="Unwatched", status="Released",
+                  release_date=today - timedelta(days=100)),
+            Movie(id=501, title="Bob's Movie", status="Released",
+                  release_date=today - timedelta(days=100)),
+        ])
+        db.flush()
+        db.add_all([
+            # 101 (watched, released) is a part of both 10 and 20.
+            CollectionMovie(collection_id=20, movie_id=101, sort_order=0),
+            CollectionMovie(collection_id=20, movie_id=201, sort_order=1),
+            CollectionMovie(collection_id=30, movie_id=301, sort_order=0),
+            # 103 is collection 10's upcoming part.
+            CollectionMovie(collection_id=40, movie_id=103, sort_order=0),
+            CollectionMovie(collection_id=50, movie_id=501, sort_order=0),
+        ])
+        db.add_all([
+            Watched(user_id="test-uid-1", content_type="movie", content_id=101),
+            Watched(user_id="test-uid-1", content_type="movie", content_id=103),
+            Watched(user_id="test-uid-2", content_type="movie", content_id=501),
+        ])
+        db.commit()
+
+        result = get_user_collection_overview(db, "test-uid-1")
+        assert result["finished"] == []
+        progress = {c["id"]: (c["watched_parts"], c["released_parts"])
+                    for c in result["in_progress"]}
+        assert progress == {10: (1, 2), 20: (1, 2)}
+
 
 # ── List genres in collections ────────────────────────────────────────────
 

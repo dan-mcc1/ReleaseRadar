@@ -8,7 +8,7 @@ class DeviceToken(Base):
 
     id = Column(Integer, primary_key=True)
     user_id = Column(
-        String, ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True
+        String, ForeignKey("user.id", ondelete="CASCADE"), nullable=False
     )
     token = Column(String, nullable=False, unique=True)
     platform = Column(String, nullable=False)  # 'ios' | 'android'

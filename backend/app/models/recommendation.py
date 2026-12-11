@@ -17,7 +17,7 @@ class Recommendation(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     sender_id = Column(String, ForeignKey("user.id"), nullable=False, index=True)
-    recipient_id = Column(String, ForeignKey("user.id"), nullable=False, index=True)
+    recipient_id = Column(String, ForeignKey("user.id"), nullable=False)
     content_type = Column(String, nullable=False)  # 'movie' or 'tv'
     content_id = Column(Integer, nullable=False)
     content_title = Column(Text, nullable=True)

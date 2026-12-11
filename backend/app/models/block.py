@@ -13,6 +13,5 @@ class Block(Base):
 
     __table_args__ = (
         UniqueConstraint("blocker_id", "blocked_id", name="uq_block_pair"),
-        Index("ix_block_blocker", "blocker_id"),
         Index("ix_block_blocked", "blocked_id"),
     )

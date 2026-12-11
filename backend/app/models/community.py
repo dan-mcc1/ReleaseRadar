@@ -79,8 +79,6 @@ class CommunityMedia(Base):
         UniqueConstraint(
             "community_id", "content_type", "content_id", name="uq_community_media"
         ),
-        # Named as migration 3b5d8e2a91c0 created it.
-        Index("ix_community_media_community", "community_id"),
     )
 
 
@@ -147,7 +145,7 @@ class CommunityInvitation(Base):
 
     id = Column(Integer, primary_key=True)
     community_id = Column(
-        Integer, ForeignKey("community.id", ondelete="CASCADE"), nullable=False, index=True
+        Integer, ForeignKey("community.id", ondelete="CASCADE"), nullable=False
     )
     user_id = Column(
         String, ForeignKey("user.id", ondelete="CASCADE"), nullable=False, index=True
