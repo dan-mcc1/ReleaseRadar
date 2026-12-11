@@ -209,6 +209,14 @@ def fetch_and_store(db: Session, kind: str, tmdb_id: int) -> dict:
     path, params, slimmer = _source(kind, tmdb_id)
     payload = get(path, params=params)
     doc = slimmer(payload, db)
+    store_doc(db, kind, tmdb_id, doc)
+    db.commit()
+    return doc
+
+
+def store_doc(db: Session, kind: str, tmdb_id: int, doc: dict) -> None:
+    """Upsert an already-slimmed doc. Doesn't commit. The sync engine stores
+    the docs its combined TMDb call yields through this."""
     doc_hash = _hash(doc)
     now = datetime.now(timezone.utc)
     stmt = pg_insert(TitleDoc).values(
@@ -219,7 +227,12 @@ def fetch_and_store(db: Session, kind: str, tmdb_id: int) -> dict:
         stmt.on_conflict_do_update(
             index_elements=[TitleDoc.kind, TitleDoc.tmdb_id],
             set_={
-                "doc": stmt.excluded.doc,
+                # An unchanged doc keeps its stored value, so Postgres reuses
+                # it rather than writing the whole document again.
+                "doc": case(
+                    (TitleDoc.doc_hash == stmt.excluded.doc_hash, TitleDoc.doc),
+                    else_=stmt.excluded.doc,
+                ),
                 "doc_hash": stmt.excluded.doc_hash,
                 "fetched_at": stmt.excluded.fetched_at,
                 # Unchanged content keeps its old changed_at.
@@ -227,8 +240,6 @@ def fetch_and_store(db: Session, kind: str, tmdb_id: int) -> dict:
             },
         )
     )
-    db.commit()
-    return doc
 
 
 def _changed_at_on_conflict(stmt):
