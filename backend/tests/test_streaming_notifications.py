@@ -984,6 +984,17 @@ class TestAdTier:
         _seed_movie(db, mid=1)
         assert _diff_and_update_providers(db, 1, "movie", _with_ads(ads=[(386, "Peacock")])) == ([], [])
 
+    def test_prime_video_free_with_ads_is_not_peacock(self, db):
+        """TMDb's 613 is Amazon's free tier (once Freevee), not Peacock: a
+        title leaving Peacock while it's free on Prime Video has left."""
+        from app.services.streaming_notification_service import _diff_and_update_providers
+
+        _seed_movie(db, mid=1)
+        _diff_and_update_providers(db, 1, "movie", _us(flatrate=[(386, "Peacock")]))
+        db.commit()
+        fresh = _with_ads(ads=[(613, "Amazon Prime Video Free with Ads")])
+        assert _diff_and_update_providers(db, 1, "movie", fresh) == ([], ["Peacock"])
+
     def test_leaving_both_lists_is_still_a_removal(self, db):
         from app.services.streaming_notification_service import _diff_and_update_providers
 
