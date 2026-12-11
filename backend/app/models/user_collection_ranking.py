@@ -10,7 +10,7 @@ class UserCollectionRanking(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(
-        String, ForeignKey("user.id", ondelete="CASCADE"), index=True, nullable=False
+        String, ForeignKey("user.id", ondelete="CASCADE"), nullable=False
     )
     collection_id = Column(
         Integer,

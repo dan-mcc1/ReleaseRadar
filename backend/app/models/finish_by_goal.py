@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Date, ForeignKey, UniqueConstraint, Index
+from sqlalchemy import Column, Integer, String, Date, ForeignKey, UniqueConstraint
 from app.db.base import Base
 
 
@@ -12,5 +12,4 @@ class FinishByGoal(Base):
 
     __table_args__ = (
         UniqueConstraint("user_id", "show_id", name="uq_finish_by_user_show"),
-        Index("ix_finish_by_user_show", "user_id", "show_id"),
     )

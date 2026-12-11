@@ -15,7 +15,6 @@ MIGRATION_ONLY_INDEXES = {
     "ix_movie_provider_flatrate",
     "ix_show_provider_flatrate",
     "ix_activity_created_user",
-    "ix_ew_user_show_covering",
     "ix_episode_show_unfilled",
 }
 

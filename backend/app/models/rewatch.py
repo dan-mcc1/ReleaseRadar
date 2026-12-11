@@ -7,7 +7,7 @@ class Rewatch(Base):
     __tablename__ = "rewatch"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    user_id = Column(String, index=True, nullable=False)
+    user_id = Column(String, nullable=False)
     content_type = Column(String, nullable=False)  # "movie" or "tv"
     content_id = Column(Integer, nullable=False)
     watched_at = Column(DateTime(timezone=True), server_default=func.now())

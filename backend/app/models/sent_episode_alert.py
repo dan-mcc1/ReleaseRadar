@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, DateTime, ForeignKey, Integer, UniqueConstraint
+from sqlalchemy import Column, String, DateTime, ForeignKey, Index, Integer, UniqueConstraint
 from sqlalchemy.sql import func
 from app.db.base import Base
 
@@ -19,4 +19,5 @@ class SentEpisodeAlert(Base):
 
     __table_args__ = (
         UniqueConstraint("user_id", "episode_id", name="uq_sent_episode_alert"),
+        Index("ix_sent_episode_alert_episode_id", "episode_id"),
     )

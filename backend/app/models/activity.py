@@ -7,7 +7,7 @@ class Activity(Base):
     __tablename__ = "activity"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    user_id = Column(String, ForeignKey("user.id", ondelete="CASCADE"), index=True)
+    user_id = Column(String, ForeignKey("user.id", ondelete="CASCADE"))
     # activity_type: 'watched', 'currently_watching', 'want_to_watch', 'rated', 'episode_watched'
     activity_type = Column(String, nullable=False)
     content_type = Column(String, nullable=False)  # 'movie' or 'tv'
@@ -23,7 +23,6 @@ class Activity(Base):
 
     __table_args__ = (
         Index("ix_activity_user_created_at", "user_id", "created_at"),
-        Index("ix_activity_created_at", "created_at"),
         # Partial unique index — episode_watched rows allow many per user/episode.
         # Declared on both dialects so test SQLite mirrors prod Postgres; the
         # log_activity upsert's ON CONFLICT clause targets this index.
