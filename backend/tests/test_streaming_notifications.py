@@ -1028,6 +1028,18 @@ class TestMyServicesScope:
         assert sent["no-services"][0]["added"] == ["Disney Plus", "Netflix"]
         assert sent["no-services"][0]["removed"] == ["Amazon Prime Video"]
 
+    def test_live_tv_changes_reach_only_people_who_picked_them(self, db):
+        _seed_movie(db, mid=1, title="John Wick")
+        _seed_user(db, uid="has-fubo", email="a@t.com")
+        _seed_user(db, uid="no-services", email="b@t.com")
+        for uid in ("has-fubo", "no-services"):
+            _watchlist(db, uid, 1, "movie")
+        _my_services(db, "has-fubo", 257)
+
+        sent = self._run(db, before=[], after=[(257, "fuboTV")])
+        assert sent["has-fubo"][0]["added"] == ["fuboTV"]
+        assert "no-services" not in sent
+
 
 class TestSummaryPush:
     def test_several_titles_get_one_push(self, db):

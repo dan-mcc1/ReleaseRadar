@@ -249,6 +249,27 @@ def refresh_streaming_providers(db: Session) -> None:
         logger.info("streaming: queued alerts for %d user(s)", len(jobs))
 
 
+# Who hasn't picked services in My services hears about these: the main
+# on-demand subscriptions, by canonical TMDb provider id. Live-TV bundles
+# (fuboTV, Philo, Sling, YouTube TV) list a movie while one of their channels
+# airs it and drop it days later, and network apps (NBC, ABC) rotate recent
+# episodes, so their changes reach only people who picked those services.
+MAIN_SERVICES = frozenset({
+    8,     # Netflix
+    9,     # Amazon Prime Video
+    337,   # Disney Plus
+    384,   # Max
+    15,    # Hulu
+    350,   # Apple TV+
+    2616,  # Paramount+
+    386,   # Peacock
+    43,    # Starz
+    34,    # MGM+
+    526,   # AMC+
+    283,   # Crunchyroll
+})
+
+
 def _user_services(db: Session, user_ids: list[str]) -> dict[str, set[int]]:
     """Each user's services from My services, as canonical provider ids."""
     services: dict[str, set[int]] = defaultdict(set)
@@ -261,16 +282,18 @@ def _user_services(db: Session, user_ids: list[str]) -> dict[str, set[int]]:
 
 def _for_user(change: dict, services: set[int]) -> tuple[list[str], list[str]]:
     """The (added, removed) names one user hears about: changes to their own
-    services, or every change when they haven't picked any."""
+    services, or to MAIN_SERVICES when they haven't picked any."""
+    wanted = services or MAIN_SERVICES
+
     def names(by_id: dict[int, str]) -> list[str]:
-        return sorted(name for pid, name in by_id.items() if not services or pid in services)
+        return sorted(name for pid, name in by_id.items() if pid in wanted)
     return names(change["added"]), names(change["removed"])
 
 
 def _alerts_by_user(db: Session, changes: dict[tuple[int, str], dict]) -> dict[str, list[dict]]:
     """Each opted-in tracker's alerts for the changed titles: titles on their
     watchlist (alerts on) or currently watching, and changes to services they
-    have in My services (every service when they've picked none)."""
+    have in My services (the main subscriptions when they've picked none)."""
     # Bulk-load title/poster info
     movie_ids = [cid for (cid, ct) in changes if ct == "movie"]
     show_ids = [cid for (cid, ct) in changes if ct == "tv"]
