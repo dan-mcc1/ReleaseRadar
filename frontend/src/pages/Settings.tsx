@@ -1122,7 +1122,7 @@ export default function Settings() {
                 key: "notify_streaming_changes" as const,
                 value: notifyStreamingChanges,
                 label: "Streaming availability alerts",
-                desc: "Email me when a tracked title arrives on or leaves a streaming service.",
+                desc: "Email me when something on my watchlist or that I'm watching arrives on or leaves one of my services (any service if I haven't picked mine).",
               },
               {
                 key: "notify_trailers" as const,

@@ -13,6 +13,7 @@ from app.models.movie import Movie
 from app.models.provider import MovieProvider, Provider, ShowProvider
 from app.models.show import Show
 from app.models.user import User
+from app.models.user_streaming_service import UserStreamingService
 from app.models.watched import Watched
 from app.models.watchlist import Watchlist
 from app.services.email_service import send_streaming_alert_email
@@ -43,9 +44,22 @@ def _fetch_fresh_us_providers(content_id: int, content_type: str) -> dict:
 def _diff_and_update_providers(
     db: Session, content_id: int, content_type: str, fresh_us: dict
 ) -> tuple[list[str], list[str]]:
+    """(added_names, removed_names); see _diff_and_update_provider_ids."""
+    added, removed = _diff_and_update_provider_ids(db, content_id, content_type, fresh_us)
+    return list(added.values()), list(removed.values())
+
+
+def _diff_and_update_provider_ids(
+    db: Session, content_id: int, content_type: str, fresh_us: dict
+) -> tuple[dict[int, str], dict[int, str]]:
     """
     Diffs fresh TMDb flatrate providers against stored ones, updates the DB,
-    and returns (added_names, removed_names) for flatrate-only changes.
+    and returns ({id: name} added, {id: name} removed) for flatrate changes.
+
+    A service the title is already on stays on while TMDb lists it only under
+    "ads" (its ad-supported tier: Prime Video, Peacock and others move titles
+    between the two lists), so that move isn't read as the title leaving and
+    then coming back. Being listed only under "ads" never adds a service.
 
     Works on canonical provider ids, the same ones ingest stores, so TMDb's
     variants (Netflix Standard with Ads, "Paramount+ Amazon Channel") never
@@ -67,6 +81,9 @@ def _diff_and_update_providers(
         canonical_provider_id(pid) for pid, row in stored_rows.items() if row.flatrate
     }
     new_flatrate = {pid for pid, data in fresh_map.items() if data["flatrate"]}
+    ad_tier = {canonical_provider_id(p["provider_id"]) for p in fresh_us.get("ads") or []}
+    kept_on_ads = (old_flatrate & ad_tier) - new_flatrate
+    new_flatrate |= kept_on_ads
     added_ids = new_flatrate - old_flatrate
     removed_ids = old_flatrate - new_flatrate
 
@@ -114,17 +131,21 @@ def _diff_and_update_providers(
                 )
             )
         else:
-            row.flatrate = data["flatrate"]
+            row.flatrate = data["flatrate"] or pid in kept_on_ads
             row.rent = data["rent"]
             row.buy = data["buy"]
 
-    # Delete stale junction rows, including legacy variant rows
+    # Delete stale junction rows, including legacy variant rows, but not a
+    # service kept on while it's listed only under "ads".
     for pid in set(stored_rows.keys()) - set(fresh_map.keys()):
-        db.delete(stored_rows[pid])
+        if canonical_provider_id(pid) in kept_on_ads:
+            stored_rows[pid].flatrate = True
+        else:
+            db.delete(stored_rows[pid])
 
-    added_names = [provider_names.get(pid, str(pid)) for pid in added_ids]
-    removed_names = [provider_names.get(pid, str(pid)) for pid in removed_ids]
-    return added_names, removed_names
+    added = {pid: provider_names.get(pid, str(pid)) for pid in added_ids}
+    removed = {pid: provider_names.get(pid, str(pid)) for pid in removed_ids}
+    return added, removed
 
 
 def ensure_providers_populated(db: Session, content_id: int, content_type: str) -> None:
@@ -203,11 +224,9 @@ def refresh_streaming_providers(db: Session) -> None:
     for content_id, content_type in sorted(tracked, key=lambda t: (t[1], t[0])):
         try:
             fresh = _fetch_fresh_us_providers(content_id, content_type)
-            added, removed = _diff_and_update_providers(db, content_id, content_type, fresh)
+            added, removed = _diff_and_update_provider_ids(db, content_id, content_type, fresh)
             if added or removed:
-                changes[(content_id, content_type)] = {
-                    "added": sorted(added), "removed": sorted(removed),
-                }
+                changes[(content_id, content_type)] = {"added": added, "removed": removed}
         except Exception as exc:
             if is_not_found(exc):
                 logger.info("streaming: %s %s is no longer on TMDb; skipped", content_type, content_id)
@@ -230,8 +249,28 @@ def refresh_streaming_providers(db: Session) -> None:
         logger.info("streaming: queued alerts for %d user(s)", len(jobs))
 
 
+def _user_services(db: Session, user_ids: list[str]) -> dict[str, set[int]]:
+    """Each user's services from My services, as canonical provider ids."""
+    services: dict[str, set[int]] = defaultdict(set)
+    for uid, pid in db.query(UserStreamingService.user_id, UserStreamingService.provider_id).filter(
+        UserStreamingService.user_id.in_(user_ids)
+    ):
+        services[uid].add(canonical_provider_id(pid))
+    return services
+
+
+def _for_user(change: dict, services: set[int]) -> tuple[list[str], list[str]]:
+    """The (added, removed) names one user hears about: changes to their own
+    services, or every change when they haven't picked any."""
+    def names(by_id: dict[int, str]) -> list[str]:
+        return sorted(name for pid, name in by_id.items() if not services or pid in services)
+    return names(change["added"]), names(change["removed"])
+
+
 def _alerts_by_user(db: Session, changes: dict[tuple[int, str], dict]) -> dict[str, list[dict]]:
-    """Each opted-in tracker's alerts for the changed titles."""
+    """Each opted-in tracker's alerts for the changed titles: titles on their
+    watchlist (alerts on) or currently watching, and changes to services they
+    have in My services (every service when they've picked none)."""
     # Bulk-load title/poster info
     movie_ids = [cid for (cid, ct) in changes if ct == "movie"]
     show_ids = [cid for (cid, ct) in changes if ct == "tv"]
@@ -248,17 +287,9 @@ def _alerts_by_user(db: Session, changes: dict[tuple[int, str], dict]) -> dict[s
 
     # Map user_id -> list of alert dicts
     user_alerts: dict[str, list] = defaultdict(list)
+    trackers: dict[tuple[int, str], set[str]] = {}
 
     for (content_id, content_type), change in changes.items():
-        info = (movie_info if content_type == "movie" else show_info).get(content_id, {})
-        alert = {
-            "title": info.get("title", "Unknown"),
-            "content_type": content_type,
-            "content_id": content_id,
-            "poster_path": info.get("poster_path"),
-            "added": change["added"],
-            "removed": change["removed"],
-        }
 
         watchlist_uids = {
             r.user_id
@@ -276,8 +307,24 @@ def _alerts_by_user(db: Session, changes: dict[tuple[int, str], dict]) -> dict[s
             )
         }
 
-        for uid in watchlist_uids | cw_uids:
-            user_alerts[uid].append(alert)
+        trackers[(content_id, content_type)] = watchlist_uids | cw_uids
+
+    services = _user_services(db, sorted({u for uids in trackers.values() for u in uids}))
+    for (content_id, content_type), uids in trackers.items():
+        change = changes[(content_id, content_type)]
+        info = (movie_info if content_type == "movie" else show_info).get(content_id, {})
+        for uid in sorted(uids):
+            added, removed = _for_user(change, services.get(uid, set()))
+            if not added and not removed:
+                continue
+            user_alerts[uid].append({
+                "title": info.get("title", "Unknown"),
+                "content_type": content_type,
+                "content_id": content_id,
+                "poster_path": info.get("poster_path"),
+                "added": added,
+                "removed": removed,
+            })
 
     if not user_alerts:
         return {}
@@ -317,27 +364,44 @@ def send_user_streaming_alerts(db: Session, user_id: str, alerts: list[dict], ke
         )
 
     if user.push_notifications_enabled and user.push_notify_streaming_changes:
-        for alert in alerts:
-            title_word = alert["title"]
-            added = alert["added"]
-            removed = alert["removed"]
-            parts = []
-            if added:
-                parts.append("now on " + ", ".join(added))
-            if removed:
-                parts.append("leaving " + ", ".join(removed))
-            if not parts:
-                continue
-            try:
+        alerts = [a for a in alerts if a["added"] or a["removed"]]
+        if not alerts:
+            return
+        try:
+            if len(alerts) == 1:
+                alert = alerts[0]
                 push_notification(
                     db,
                     user.id,
                     type="streaming_change",
-                    title=f"Streaming update: {title_word}",
-                    body=" — ".join(parts),
+                    title=f"Streaming update: {alert['title']}",
+                    body=_change_text(alert),
                     content_type=alert["content_type"],
                     content_id=alert["content_id"],
                     image_url=tmdb_poster_url(alert.get("poster_path")),
                 )
-            except Exception:
-                logger.exception("streaming: failed to push to user %s", user.id)
+            else:
+                # Several titles: one push, not one each.
+                lines = [f"{a['title']}: {_change_text(a)}" for a in alerts[:3]]
+                if len(alerts) > 3:
+                    lines.append(f"and {len(alerts) - 3} more")
+                push_notification(
+                    db,
+                    user.id,
+                    type="streaming_change",
+                    title=f"Streaming updates for {len(alerts)} titles",
+                    body="; ".join(lines),
+                    image_url=tmdb_poster_url(alerts[0].get("poster_path")),
+                )
+        except Exception:
+            logger.exception("streaming: failed to push to user %s", user.id)
+
+
+def _change_text(alert: dict) -> str:
+    """ "now on Netflix — leaving Hulu"."""
+    parts = []
+    if alert["added"]:
+        parts.append("now on " + ", ".join(alert["added"]))
+    if alert["removed"]:
+        parts.append("leaving " + ", ".join(alert["removed"]))
+    return " — ".join(parts)

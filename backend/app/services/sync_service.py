@@ -34,7 +34,7 @@ from app.models.show import Show
 from app.models.title_sync import SyncCursor, TitleEvent, TitleSync
 from app.models.watched import Watched
 from app.models.watchlist import Watchlist
-from app.services.provider_utils import collapse_us_providers
+from app.services.provider_utils import canonical_provider_id, collapse_us_providers
 from app.services.title_doc_service import APPEND, season_kind, slim, slim_season, store_doc
 from app.services.tmdb_client import get, is_not_found
 from app.services.trailer_notification_service import _is_upcoming
@@ -280,6 +280,18 @@ def _providers(payload: dict) -> dict[int, str]:
     return {pid: d["name"] for pid, d in collapse_us_providers(us).items() if d["flatrate"]}
 
 
+def _keep_ad_tier(old: dict, new: dict, payload: dict) -> None:
+    """A service the title was on stays on while TMDb lists it only under
+    "ads" (its ad-supported tier), as the streaming alerts count it: moving
+    between the two lists isn't leaving and coming back."""
+    us = ((payload.get("watch/providers") or {}).get("results") or {}).get("US") or {}
+    ads = {str(canonical_provider_id(p["provider_id"])) for p in us.get("ads") or []}
+    providers = new.setdefault("providers", {})
+    for pid, name in (old.get("providers") or {}).items():
+        if pid in ads and pid not in providers:
+            providers[pid] = name
+
+
 def _trailers(payload: dict) -> dict[str, str]:
     """Official trailers, as the trailer alerts count them: {key: name}."""
     return {
@@ -418,6 +430,8 @@ def refresh_title(db: Session, kind: str, tmdb_id: int) -> list[str]:
     today = now.date()
     # Facts first: slimming the page normalizes the provider lists in place.
     facts = facts_of(kind, payload)
+    if old_facts is not None:
+        _keep_ad_tier(old_facts, facts, payload)
     events = diff(kind, old_facts, facts, payload, today) if old_facts is not None else []
     _store_docs(db, kind, tmdb_id, payload)
 
