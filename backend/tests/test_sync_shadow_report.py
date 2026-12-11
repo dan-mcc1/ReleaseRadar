@@ -44,6 +44,10 @@ class TestStreaming:
         new = [{"kind": "tv", "id": 1, "added": ["Netflix"], "removed": [], "at": ago(days=2)}]
         assert len(compare_streaming([self._old()], new, NOW)["matched"]) == 1
 
+    def test_alert_scoped_to_the_users_services_matches(self):
+        new = [{"kind": "tv", "id": 1, "added": ["Netflix", "Max"], "removed": [], "at": ago(days=3)}]
+        assert len(compare_streaming([self._old()], new, NOW)["matched"]) == 1
+
     def test_different_services_differ(self):
         new = [{"kind": "tv", "id": 1, "added": ["Max"], "removed": [], "at": ago(days=3)}]
         r = compare_streaming([self._old()], new, NOW)

@@ -88,8 +88,10 @@ def compare_trailers(old: list[dict], new: list[dict], baselines: dict, now: dat
 def compare_streaming(old: list[dict], new: list[dict], now: datetime) -> dict:
     """old: {kind, id, added, removed, at} per title from queued alerts (one
     per title per run, however many users); new: the same from
-    providers_changed events. Matched when the engine recorded the same
-    services added and removed within MATCH_WINDOW."""
+    providers_changed events. Matched when the engine recorded those services
+    added and removed within MATCH_WINDOW. An old alert lists only the
+    services in its user's My services, so it may name fewer than the
+    engine's event."""
     by_title = defaultdict(list)
     for n in new:
         by_title[(n["kind"], n["id"])].append(n)
@@ -98,7 +100,7 @@ def compare_streaming(old: list[dict], new: list[dict], now: datetime) -> dict:
         candidates = [n for n in by_title.get((o["kind"], o["id"]), [])
                       if abs(n["at"] - o["at"]) <= MATCH_WINDOW]
         same = [n for n in candidates
-                if set(n["added"]) == set(o["added"]) and set(n["removed"]) == set(o["removed"])]
+                if set(o["added"]) <= set(n["added"]) and set(o["removed"]) <= set(n["removed"])]
         if same:
             out["matched"].append(o)
         elif candidates:
