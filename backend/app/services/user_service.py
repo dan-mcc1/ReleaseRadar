@@ -1,4 +1,5 @@
 # app/services/user_service.py
+import re
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, case, or_, func, literal, text
 from datetime import datetime, timezone
@@ -9,6 +10,7 @@ from app.models.movie import Movie
 from app.models.show import Show
 from app.models.block import Block
 from app.models.friendship import Friendship
+from app.schemas.common import USERNAME_MAX_LEN, USERNAME_MIN_LEN
 
 
 def create_user(
@@ -114,6 +116,25 @@ def is_username_available(db: Session, username: str) -> bool:
     Check whether a username is available.
     """
     return db.query(User).filter(User.username == username).first() is None
+
+
+def username_from_email(db: Session, email: str) -> str:
+    """
+    An available username made from the part of the address before the @.
+    A +tag is dropped, characters usernames can't hold become underscores, and
+    a number is added when the name is taken (in any letter case).
+    """
+    local = email.split("@")[0].split("+")[0]
+    base = re.sub(r"[^a-zA-Z0-9]+", "_", local).strip("_")[:USERNAME_MAX_LEN]
+    if len(base) < USERNAME_MIN_LEN:
+        base = f"user_{base}".rstrip("_")
+    candidate, number = base, 1
+    while (
+        db.query(User.id).filter(func.lower(User.username) == candidate.lower()).first()
+    ):
+        number += 1
+        candidate = f"{base[:USERNAME_MAX_LEN - len(str(number))]}{number}"
+    return candidate
 
 
 def get_profile_watchlist(db: Session, user_id: str) -> dict:

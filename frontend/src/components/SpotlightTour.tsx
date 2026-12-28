@@ -11,7 +11,8 @@ export default function SpotlightTour() {
   const authUser = useAuthUser();
   const { data: dbUser } = useUserMe();
 
-  if (!authUser || !dbUser || dbUser.onboarding_completed) return null;
+  // No username yet: the sign-in page is still asking for one.
+  if (!authUser || !dbUser?.username || dbUser.onboarding_completed) return null;
 
   return (
     <Suspense fallback={null}>

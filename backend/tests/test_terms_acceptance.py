@@ -17,11 +17,10 @@ def test_sign_up_records_terms_acceptance(client, db):
     assert row.terms_accepted_at is not None
 
 
-def test_oauth_first_step_records_it_without_a_username(client, db):
+def test_oauth_sign_up_records_it(client, db):
     client.post("/user/create", json={"accepted_terms": True})
 
     row = _row(db)
-    assert row.username is None
     assert row.terms_version == TERMS_VERSION
 
 

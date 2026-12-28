@@ -77,6 +77,7 @@ function BanGate({ children }: { children: ReactNode }) {
   // When an API call comes back banned/suspended, remember when.
   const [banDetectedAt, setBanDetectedAt] = useState<number | null>(null);
   const queryClient = useQueryClient();
+  const { pathname } = useLocation();
 
   useEffect(() => {
     onBanDetected(() => {
@@ -100,7 +101,9 @@ function BanGate({ children }: { children: ReactNode }) {
     setAccountRestricted(isRestricted);
   }, [isRestricted]);
 
-  if (isLoading && !banDetected) return null;
+  // Signing in starts this check while the sign-in page is still creating the
+  // account. Blanking that page would lose its next step or error message.
+  if (isLoading && !banDetected && pathname !== "/signIn") return null;
   if (isRestricted) return <SuspensionBanModal asPage />;
   return <>{children}</>;
 }
