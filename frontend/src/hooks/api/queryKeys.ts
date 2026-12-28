@@ -151,7 +151,10 @@ export const queryKeys = {
   // Admin
   adminStats: () => ["admin", "stats"] as const,
   adminReports: (status: string) => ["admin", "reports", status] as const,
-  adminUsers: (search: string, skip: number) => ["admin", "users", search, skip] as const,
+  adminUsers: (search: string, skip: number, sort: string) =>
+    ["admin", "users", search, skip, sort] as const,
+  adminUsage: () => ["admin", "usage"] as const,
+  adminUserActivity: (userId: string) => ["admin", "activity", userId] as const,
 
   // Moderation
   myBlocks: (uid: string) => ["moderation", "blocks", uid] as const,

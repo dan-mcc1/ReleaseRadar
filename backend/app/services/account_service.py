@@ -43,6 +43,7 @@ from app.models.subscription import Subscription
 from app.models.user import User
 from app.models.user_collection_ranking import UserCollectionRanking
 from app.models.user_streaming_service import UserStreamingService
+from app.models.user_visit import UserVisit
 from app.models.watched import Watched
 from app.models.watchlist import Watchlist
 from app.services.billing_service import cancel_subscription_immediately
@@ -185,6 +186,7 @@ def delete_user_data(db: Session, user_id: str) -> None:
     # Settings, devices, alert records, billing and appeals.
     purge(UserStreamingService, UserStreamingService.user_id == user_id)
     purge(DeviceToken, DeviceToken.user_id == user_id)
+    purge(UserVisit, UserVisit.user_id == user_id)
     purge(SentPremiereAlert, SentPremiereAlert.user_id == user_id)
     purge(SentResumeReminder, SentResumeReminder.user_id == user_id)
     purge(SentEpisodeAlert, SentEpisodeAlert.user_id == user_id)

@@ -208,11 +208,14 @@ export function useRejectAppeal() {
   });
 }
 
-export function useAdminUsers(search: string, skip: number) {
+export function useAdminUsers(search: string, skip: number, sort: "joined" | "last_active") {
   return useQuery({
-    queryKey: queryKeys.adminUsers(search, skip),
+    queryKey: queryKeys.adminUsers(search, skip, sort),
     queryFn: ({ signal }) =>
-      queryFetch(`/admin/users?search=${encodeURIComponent(search)}&skip=${skip}&limit=50`, { signal }),
+      queryFetch(
+        `/admin/users?search=${encodeURIComponent(search)}&skip=${skip}&limit=50&sort=${sort}`,
+        { signal },
+      ),
   });
 }
 

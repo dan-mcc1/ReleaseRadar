@@ -56,5 +56,6 @@ from app.models.title_sync import SyncCursor, TitleEvent, TitleSync  # noqa: F40
 from app.models.user import User  # noqa: F401
 from app.models.user_collection_ranking import UserCollectionRanking  # noqa: F401
 from app.models.user_streaming_service import UserStreamingService  # noqa: F401
+from app.models.user_visit import UserVisit  # noqa: F401
 from app.models.watched import Watched  # noqa: F401
 from app.models.watchlist import Watchlist  # noqa: F401

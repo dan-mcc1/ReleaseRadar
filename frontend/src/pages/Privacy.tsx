@@ -70,6 +70,11 @@ const SECTIONS = [
             build your stats and activity feed.
           </li>
           <li>
+            <span className="text-white">Days you use the app</span> — we note
+            each day you use it while signed in, so we can see whether people
+            find it useful.
+          </li>
+          <li>
             <span className="text-white">Operational logs</span> — server logs
             of requests, including IP address and user agent, kept for debugging
             and abuse prevention.

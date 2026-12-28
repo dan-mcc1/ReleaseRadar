@@ -49,6 +49,9 @@ class User(Base):
     terms_accepted_at = Column(DateTime(timezone=True), nullable=True)
     terms_version = Column(String, nullable=True)
 
+    # Left out of the admin usage figures (family and test accounts).
+    exclude_from_stats = Column(Boolean, default=False, server_default="false", nullable=False)
+
     # Push notifications (iOS APNs via FCM)
     push_notifications_enabled = Column(
         Boolean, default=False, server_default="false", nullable=False

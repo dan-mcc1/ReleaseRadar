@@ -1,5 +1,6 @@
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Body
@@ -23,6 +24,7 @@ from app.models.review import Review
 from app.models.appeal import Appeal
 from app.models.banned_email import BannedEmail
 from app.services.account_service import delete_user_data
+from app.services import usage_service
 
 logger = logging.getLogger(__name__)
 
@@ -100,15 +102,9 @@ def get_admin_stats(
     total_episodes_watched = db.query(func.count(EpisodeWatched.id)).scalar()
     total_currently_watching = db.query(func.count(CurrentlyWatching.id)).scalar()
 
-    # Activity aggregates — three counts in one scan.
-    activity_row = db.query(
-        func.count(Activity.id).label("total"),
-        func.sum(case((Activity.created_at >= week_ago, 1), else_=0)).label("last_7d"),
-        func.sum(case((Activity.created_at >= month_ago, 1), else_=0)).label("last_30d"),
-    ).one()
-    total_activity = int(activity_row.total or 0)
-    activity_7d = int(activity_row.last_7d or 0)
-    activity_30d = int(activity_row.last_30d or 0)
+    # From the list tables: activity rows are deleted after 7 days, so they
+    # can only answer by_type for the last week.
+    action_counts = usage_service.action_counts(db, now)
 
     activity_type_rows = (
         db.query(Activity.activity_type, func.count(Activity.id))
@@ -166,9 +162,7 @@ def get_admin_stats(
             "total_currently_watching": total_currently_watching,
         },
         "activity": {
-            "total": total_activity,
-            "last_7d": activity_7d,
-            "last_30d": activity_30d,
+            **action_counts,
             "by_type": activity_by_type,
         },
         "social": {
@@ -501,6 +495,7 @@ def list_users(
     search: str = "",
     skip: int = 0,
     limit: int = 50,
+    sort: Literal["joined", "last_active"] = "joined",
     user_id: str = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
@@ -509,7 +504,18 @@ def list_users(
         like = f"%{search}%"
         query = query.filter((User.username.ilike(like)) | (User.email.ilike(like)))
     total = query.count()
-    users = query.order_by(User.created_at.desc()).offset(skip).limit(limit).all()
+    query = query.order_by(User.created_at.desc())
+    now = datetime.now(timezone.utc)
+    if sort == "last_active":
+        users = query.all()
+        usage = usage_service.usage_by_user(db, users, now)
+        # Stable, so people never seen active stay in joined order at the end.
+        users.sort(key=lambda u: usage[u.id].last_active or date.min, reverse=True)
+        users = users[skip : skip + limit]
+    else:
+        users = query.offset(skip).limit(limit).all()
+        usage = usage_service.usage_by_user(db, users, now)
+    today = now.astimezone(usage_service.EASTERN).date()
     return {
         "users": [
             {
@@ -525,11 +531,69 @@ def list_users(
                 "is_banned": u.is_banned,
                 "ban_reason": u.ban_reason,
                 "created_at": u.created_at,
+                "excluded": u.exclude_from_stats or u.subscription_tier == "admin",
+                "usage": {
+                    "status": usage[u.id].status(today),
+                    "last_active": usage[u.id].last_active,
+                    "active_days": len(usage[u.id].days),
+                    "actions": usage[u.id].actions,
+                },
             }
             for u in users
         ],
         "total": total,
     }
+
+
+@router.get("/usage")
+def get_usage_summary(
+    user_id: str = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    return usage_service.usage_summary(db)
+
+
+@router.get("/users/{target_user_id}/activity")
+def get_user_activity(
+    target_user_id: str,
+    user_id: str = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """One person's recent actions and visits, and how they sign in."""
+    if not db.get(User, target_user_id):
+        raise HTTPException(status_code=404, detail="User not found.")
+    sign_in = None
+    try:
+        record = auth.get_user(target_user_id)
+        sign_in = {
+            "providers": [p.provider_id for p in record.provider_data or []],
+            "email": record.email,
+            "email_verified": record.email_verified,
+        }
+    except Exception:
+        # The rest of the panel is still useful without it.
+        logger.warning("admin: couldn't read %s from Firebase", target_user_id, exc_info=True)
+    return {
+        "sign_in": sign_in,
+        "actions": usage_service.recent_actions(db, target_user_id),
+        "visits": usage_service.recent_visits(db, target_user_id),
+    }
+
+
+@router.post("/users/{target_user_id}/exclude")
+def set_user_excluded(
+    target_user_id: str,
+    excluded: bool = Body(..., embed=True),
+    user_id: str = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Leave an account out of the usage figures, or count it again."""
+    user = db.get(User, target_user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found.")
+    user.exclude_from_stats = excluded
+    db.commit()
+    return {"excluded": excluded}
 
 
 @router.post("/users/{target_user_id}/unsuspend")
