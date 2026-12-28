@@ -15,6 +15,8 @@ import {
 } from "firebase/auth";
 import { auth } from "../firebase";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "../hooks/api/queryKeys";
 import { apiFetch } from "../utils/apiFetch";
 import { usePageTitle } from "../hooks/usePageTitle";
 import { isAccountRestricted } from "../utils/accountState";
@@ -146,6 +148,7 @@ function RadarSVG() {
 const SignIn: React.FC = () => {
   usePageTitle("Sign In");
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const afterSignIn = safeNextPath(searchParams.get("next"));
   const [email, setEmail] = useState("");
@@ -493,6 +496,8 @@ const SignIn: React.FC = () => {
         setErrorMessage(err.detail ?? "Failed to set username.");
         return;
       }
+      // The welcome tour waits for the username, so refresh the cached user.
+      queryClient.invalidateQueries({ queryKey: queryKeys.userMe(pendingOAuth.uid) });
       // Some providers (Facebook, some Microsoft accounts) don't vouch for the
       // address, so a new account from one of them verifies it like a
       // password sign-up does. A failed send is not fatal: the banner resends.

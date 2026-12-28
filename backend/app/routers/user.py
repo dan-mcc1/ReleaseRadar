@@ -24,6 +24,7 @@ from app.services.user_service import (
     update_display_name,
     update_avatar_key,
     is_username_available,
+    username_from_email,
     get_profile_watchlist,
     get_profile_watched,
     get_profile_preview_data,
@@ -119,6 +120,13 @@ def create_user_route(
         # Row made before the address was verified: fill it in now. A stored
         # email is never overwritten or cleared here.
         user.email = email
+        db.commit()
+        db.refresh(user)
+    if not user.username and claims.get("email"):
+        # SSO sign-ups send no username: name them after their address, which
+        # they can change in Settings. Without an address the client asks.
+        user.username = username_from_email(db, claims["email"])
+        user.avatar_key = user.avatar_key or random.choice(VALID_AVATAR_KEYS)
         db.commit()
         db.refresh(user)
     return user

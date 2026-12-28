@@ -66,6 +66,75 @@ def _claims_client(uid, email, verified):
     return c
 
 
+class TestUsernameFromEmail:
+    """An account created without a username (SSO) is named after its email."""
+
+    def _create(self, uid, email, body=None):
+        r = _claims_client(uid, email, True).post("/user/create", json=body or {})
+        assert r.status_code == 200
+        return r.json()
+
+    @pytest.mark.parametrize("email, expected", [
+        ("moviefan@test.com", "moviefan"),
+        ("movie.fan-99@test.com", "movie_fan_99"),
+        ("moviefan+radar@test.com", "moviefan"),
+        ("al@test.com", "user_al"),
+        ("...@test.com", "user"),
+        ("a" * 40 + "@test.com", "a" * 30),
+    ])
+    def test_name(self, db, email, expected):
+        assert self._create("ue-1", email)["username"] == expected
+
+    def test_also_gets_an_avatar(self, db):
+        assert self._create("ue-1", "moviefan@test.com")["avatar_key"] is not None
+
+    def test_taken_name_gets_a_number(self, db):
+        assert self._create("ue-1", "MovieFan@a.com")["username"] == "MovieFan"
+        assert self._create("ue-2", "moviefan@b.com")["username"] == "moviefan2"
+        assert self._create("ue-3", "moviefan@c.com")["username"] == "moviefan3"
+
+    def test_number_fits_the_length_limit(self, db):
+        self._create("ue-1", "a" * 30 + "@a.com")
+        assert self._create("ue-2", "a" * 30 + "@b.com")["username"] == "a" * 29 + "2"
+
+    def test_chosen_username_is_kept(self, db):
+        assert self._create("ue-1", "moviefan@test.com", {"username": "picked"})["username"] == "picked"
+        assert self._create("ue-1", "moviefan@test.com")["username"] == "picked"
+
+    def test_existing_account_without_one_is_named_on_sign_in(self, db):
+        from app.models.user import User
+
+        db.add(User(id="ue-1", email="moviefan@test.com"))
+        db.commit()
+        assert self._create("ue-1", "moviefan@test.com")["username"] == "moviefan"
+
+    def test_no_email_leaves_it_for_the_client_to_ask(self, db):
+        assert self._create("ue-1", None)["username"] is None
+
+    def test_backfill_names_existing_accounts(self, db):
+        from app.models.user import User
+        from scripts.backfill_usernames import backfill
+
+        db.add_all([
+            User(id="ue-1", email="moviefan@a.com"),
+            User(id="ue-2", email="moviefan@b.com"),
+            User(id="ue-3", email="kept@a.com", username="kept"),
+            User(id="ue-4"),
+        ])
+        db.commit()
+
+        assert len(backfill(db, apply=False)) == 2
+        db.expire_all()
+        assert db.get(User, "ue-1").username is None
+
+        backfill(db, apply=True)
+        db.expire_all()
+        names = {u.id: u.username for u in db.query(User).all()}
+        assert {names["ue-1"], names["ue-2"]} == {"moviefan", "moviefan2"}
+        assert names["ue-3"] == "kept" and names["ue-4"] is None
+        assert db.get(User, "ue-1").avatar_key is not None
+
+
 class TestVerifiedEmailOnly:
     def test_create_unverified_stores_no_email(self, db):
         c = _claims_client("uv-1", "stranger@test.com", False)
