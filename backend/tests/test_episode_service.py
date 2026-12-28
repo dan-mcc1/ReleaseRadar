@@ -542,6 +542,112 @@ class TestRefreshEpisodesForShow:
         assert [e.id for e in db.query(Episode).filter_by(show_id=803).all()] == [7708032]
 
 
+class TestRefreshRenumbersEpisodes:
+    """TMDb reorders episodes: an id keeps its name and date but gets a new number."""
+
+    def _refresh(self, db, stored, tmdb):
+        """stored and tmdb: {episode id: number} for season 1 of show 810.
+        Returns {id: number} after the refresh."""
+        from app.models.episode import Episode
+        from app.models.season import Season
+        from app.models.show import Show
+        from app.services.episode_service import refresh_episodes_for_show
+
+        db.add(Show(id=810, name="Reordered", number_of_seasons=1, in_production=True,
+                    tracking_count=0))
+        db.flush()
+        db.add(Season(id=8100, show_id=810, season_number=1, episode_count=len(tmdb)))
+        db.add_all([
+            Episode(id=i, show_id=810, season_number=1, episode_number=n, name=f"Ep {i}",
+                    air_date=date(2027, 1, 1))
+            for i, n in stored.items()
+        ])
+        db.commit()
+        data = {"episodes": [
+            {"id": i, "episode_number": n, "name": f"Ep {i}", "air_date": date(2027, 1, 1)}
+            for i, n in tmdb.items()
+        ]}
+        with patch("app.services.episode_service.get", return_value=data):
+            refresh_episodes_for_show(db, 810)
+        db.expire_all()
+        return {e.id: e.episode_number for e in db.query(Episode).filter_by(show_id=810)}
+
+    def test_two_swapped(self, db):
+        tmdb = {1: 1, 2: 3, 3: 2}
+        assert self._refresh(db, {1: 1, 2: 2, 3: 3}, tmdb) == tmdb
+
+    def test_one_moved_to_the_end(self, db):
+        # Abbott Elementary season 6: episode 7 became 9; 8 and 9 moved up.
+        tmdb = {17: 9, 18: 7, 19: 8}
+        assert self._refresh(db, {17: 7, 18: 8, 19: 9}, tmdb) == tmdb
+
+    def test_new_episode_pushes_the_rest_back(self, db):
+        tmdb = {1: 1, 9: 2, 2: 3, 3: 4}
+        assert self._refresh(db, {1: 1, 2: 2, 3: 3}, tmdb) == tmdb
+
+    def test_episode_tmdb_dropped_moves_out_of_the_way(self, db):
+        # 2 is gone from TMDb and 3 took its number. Rows are never deleted.
+        assert self._refresh(db, {1: 1, 2: 2, 3: 3}, {1: 1, 3: 2}) == {1: 1, 3: 2, 2: 3}
+
+    def test_dropped_episode_stays_put_when_nothing_needs_its_number(self, db):
+        assert self._refresh(db, {1: 1, 2: 2}, {1: 1}) == {1: 1, 2: 2}
+
+    def test_reissued_id_keeps_the_stored_row(self, db):
+        assert self._refresh(db, {1: 1, 2: 2}, {1: 1, 99: 2}) == {1: 1, 2: 2}
+
+    def test_moved_from_a_season_not_being_refreshed(self, db):
+        """Season 1 is finished, so only season 2 is fetched, and one of its
+        episodes is a row stored under season 1."""
+        from app.models.episode import Episode
+        from app.models.season import Season
+        from app.models.show import Show
+        from app.services.episode_service import refresh_episodes_for_show
+
+        db.add(Show(id=812, name="Moved", number_of_seasons=2, in_production=True))
+        db.flush()
+        seasons = [Season(id=8120 + n, show_id=812, season_number=n, episode_count=2) for n in (1, 2)]
+        db.add_all(seasons)
+        db.add_all([
+            Episode(id=i, show_id=812, season_number=1, episode_number=i, name=f"Ep {i}",
+                    still_path="/s.jpg", air_date=date(2020, 1, i))
+            for i in (1, 2)
+        ])
+        db.commit()
+        data = {"episodes": [
+            {"id": 2, "episode_number": 1, "name": "Ep 2", "air_date": date(2020, 1, 2)},
+            {"id": 3, "episode_number": 2, "name": "Ep 3", "air_date": date(2027, 1, 1)},
+        ]}
+        with patch("app.services.episode_service.get", return_value=data) as get:
+            refresh_episodes_for_show(db, 812)
+        get.assert_called_once_with("/tv/812/season/2")
+        db.expire_all()
+        rows = db.query(Episode).filter_by(show_id=812)
+        assert {e.id: (e.season_number, e.episode_number) for e in rows} == {
+            1: (1, 1), 2: (2, 1), 3: (2, 2)}
+
+    def test_reads_exact_air_times_again(self, db):
+        with patch("app.services.episode_service._air_times_due") as due:
+            self._refresh(db, {1: 1, 2: 2}, {1: 2, 2: 1})
+        assert due.call_args.kwargs["moved"] is True
+
+    def test_watch_history_keeps_its_numbers(self, db, seed_users):
+        from app.models.episode_watched import EpisodeWatched
+        from app.services import episode_service
+
+        real = episode_service._renumber_episodes
+
+        def watched_first(session, *args):
+            # Watched before the refresh, once the helper has made the show.
+            session.add(EpisodeWatched(user_id="test-uid-1", show_id=810, episode_id=1,
+                                       season_number=1, episode_number=1))
+            session.flush()
+            return real(session, *args)
+
+        with patch.object(episode_service, "_renumber_episodes", watched_first):
+            assert self._refresh(db, {1: 1, 2: 2}, {1: 2, 2: 1}) == {1: 2, 2: 1}
+        assert db.query(EpisodeWatched).one().episode_number == 1
+
+
 # ── refresh_episodes_for_active_shows ────────────────────────────────────
 
 
