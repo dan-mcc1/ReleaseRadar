@@ -486,11 +486,63 @@ def _refresh_show_metadata(db: Session, show: Show):
         db.refresh(show)  # Ensure show.seasons reflects new rows
 
 
+def _renumber_episodes(db: Session, rows: list[Episode], season_results: dict) -> bool:
+    """
+    Give stored episodes the season and number TMDb now has for their id.
+    Returns whether any moved.
+
+    An episode TMDb no longer lists keeps its number unless a moved one needs
+    it; then it goes after the season's last. Watch history is left alone: it
+    is kept by number, and season pages already show TMDb's numbering.
+    """
+    stored = {ep.id: ep for ep in rows}
+    placed: set[int] = set()
+    target: dict[tuple[int, int], Episode] = {}
+    listed: set[tuple[int, int]] = set()
+    for sn, data in season_results.items():
+        for ep in (data or {}).get("episodes", []):
+            pos = (sn, ep.get("episode_number"))
+            if pos[1] is None:
+                continue
+            listed.add(pos)
+            row = stored.get(ep.get("id"))
+            if row is not None and row.id not in placed and pos not in target:
+                placed.add(row.id)
+                target[pos] = row
+
+    moves = [
+        (row, pos) for pos, row in target.items()
+        if (row.season_number, row.episode_number) != pos
+    ]
+    if not moves:
+        return False
+
+    taken = listed | {(ep.season_number, ep.episode_number) for ep in rows if ep.id not in placed}
+    for row in rows:
+        pos = (row.season_number, row.episode_number)
+        if row.id in placed or pos not in target:
+            continue
+        sn = row.season_number
+        number = max(n for s, n in taken if s == sn) + 1
+        taken.add((sn, number))
+        moves.append((row, (sn, number)))
+
+    # uq_show_season_episode holds after every UPDATE, so a swap has to go
+    # through numbers nothing uses.
+    for row, _ in moves:
+        row.episode_number = -row.episode_number - 1
+    db.flush()
+    for row, (sn, number) in moves:
+        row.season_number, row.episode_number = sn, number
+    db.flush()
+    return True
+
+
 def refresh_episodes_for_show(db: Session, show_id: int):
     """
     Re-fetch all seasons from TMDB for a show and upsert episode data.
-    Updates air_date, name, overview, runtime, and episode_type for existing
-    episodes. Inserts any new episodes that weren't stored yet.
+    Updates number, air_date, name, overview, runtime, and episode_type for
+    existing episodes. Inserts any new episodes that weren't stored yet.
     Only fetches seasons that have at least one upcoming or unaired episode.
     """
     show = db.query(Show).filter_by(id=show_id).first()
@@ -544,22 +596,30 @@ def refresh_episodes_for_show(db: Session, show_id: int):
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         season_results = dict(executor.map(_fetch_season, seasons_to_refresh))
 
+    # By id too: TMDb may have moved an episode here from a season that isn't
+    # being refreshed, and inserting it again would fail.
+    listed_ids = [
+        ep["id"] for data in season_results.values()
+        for ep in (data or {}).get("episodes", []) if ep.get("id")
+    ]
     existing_rows = (
         db.query(Episode)
         .filter(
             Episode.show_id == show_id,
-            Episode.season_number.in_(seasons_to_refresh),
+            or_(Episode.season_number.in_(seasons_to_refresh), Episode.id.in_(listed_ids)),
         )
         .all()
     )
+    seasons_touched = set(seasons_to_refresh) | {ep.season_number for ep in existing_rows}
+    renumbered = _renumber_episodes(db, existing_rows, season_results)
     existing = {ep.id: ep for ep in existing_rows}
     # Fallback lookup: TMDB occasionally reissues an episode under a new id
     # while keeping the same (season, episode_number). Without this we'd try to
     # INSERT a "new" episode that collides with the unique constraint.
     existing_by_pos = {(ep.season_number, ep.episode_number): ep for ep in existing_rows}
 
-    changed = False
-    dates_moved = False
+    # A new number means a different TVmaze air time, like a new date does.
+    changed = dates_moved = renumbered
     for sn in seasons_to_refresh:
         season_data = season_results.get(sn)
         if not season_data:
@@ -627,7 +687,7 @@ def refresh_episodes_for_show(db: Session, show_id: int):
     if changed:
         _air_times_due(db, show_id, moved=dates_moved)
         db.flush()
-        for sn in seasons_to_refresh:
+        for sn in seasons_touched:
             _update_season_end_date(db, show_id, sn)
         db.commit()
 
