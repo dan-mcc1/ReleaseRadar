@@ -49,6 +49,7 @@ import app.models.sent_premiere_alert  # noqa: F401, E402
 import app.models.title_recs  # noqa: F401, E402
 import app.models.title_doc  # noqa: F401, E402
 import app.models.title_sync  # noqa: F401, E402
+import app.models.user_visit  # noqa: F401, E402
 
 target_metadata = Base.metadata
 

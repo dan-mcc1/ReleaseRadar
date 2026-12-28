@@ -63,6 +63,9 @@ def get_token_claims(
                     detail={"code": "account_suspended", "message": f"Your account has been suspended until {until}."},
                 )
 
+        from app.services.usage_service import record_visit
+        record_visit(uid)
+
     return decoded_token
 
 

@@ -16,6 +16,10 @@ import AdminLayout, {
   Btn,
   TopBar,
 } from "../components/AdminLayout";
+import UsageSummary from "../components/admin/UsageSummary";
+import UserActivity from "../components/admin/UserActivity";
+import { daysAgo, USAGE_STATUS } from "../components/admin/usageFormat";
+import { useRefreshAdmin, type UserUsage } from "../hooks/api/useAdminUsage";
 
 interface AdminUser {
   id: string;
@@ -30,9 +34,13 @@ interface AdminUser {
   is_banned: boolean;
   ban_reason: string | null;
   created_at: string;
+  /** Left out of the usage totals: marked "don't count", or an admin. */
+  excluded: boolean;
+  usage: UserUsage;
 }
 
 const PAGE_SIZE = 50;
+const COLUMNS = "minmax(150px, 1fr) 170px 75px 100px 85px 100px 50px 60px 115px 75px";
 
 function getUserStatus(u: AdminUser): { label: string; color: string } {
   if (u.is_banned) return { label: "BANNED", color: ADM.rose };
@@ -472,11 +480,13 @@ function UserRow({
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "1fr 200px 80px 110px 50px 110px 80px",
+          gridTemplateColumns: COLUMNS,
           padding: "8px 14px",
           alignItems: "center",
           borderBottom: `1px solid ${ADM.border}`,
           background: isExpanded ? ADM.surface2 : "transparent",
+          opacity: user.excluded && !isExpanded ? 0.55 : 1,
+          columnGap: 8,
           fontSize: 12,
           cursor: "default",
         }}
@@ -527,32 +537,20 @@ function UserRow({
 
         <Pill color={status.color}>{status.label}</Pill>
 
-        <span
-          style={{
-            fontFamily: ADM.mono,
-            fontSize: 11,
-            fontWeight: 600,
-            color:
-              user.warning_count >= 3
-                ? ADM.rose
-                : user.warning_count >= 1
-                  ? ADM.amber
-                  : ADM.textDim,
-            textAlign: "center",
-          }}
-        >
-          {user.warning_count || "—"}
-        </span>
+        {[
+          new Date(user.created_at).toLocaleDateString(),
+          daysAgo(user.usage.last_active),
+          user.usage.active_days.toLocaleString(),
+          user.usage.actions.toLocaleString(),
+        ].map((text, i) => (
+          <span key={i} style={{ fontFamily: ADM.mono, fontSize: 10.5, color: ADM.textMuted }}>
+            {text}
+          </span>
+        ))}
 
-        <span
-          style={{
-            fontFamily: ADM.mono,
-            fontSize: 10.5,
-            color: ADM.textMuted,
-          }}
-        >
-          {new Date(user.created_at).toLocaleDateString()}
-        </span>
+        <Pill color={USAGE_STATUS[user.usage.status].color}>
+          {USAGE_STATUS[user.usage.status].label}
+        </Pill>
 
         <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
           <Btn
@@ -560,17 +558,20 @@ function UserRow({
             size="xs"
             onClick={onToggle}
           >
-            {isExpanded ? "CLOSE" : "MANAGE"}
+            {isExpanded ? "CLOSE" : "OPEN"}
           </Btn>
         </div>
       </div>
 
       {isExpanded && (
-        <ManagePanel
-          user={user}
-          onClose={onToggle}
-          onRefresh={onRefresh}
-        />
+        <>
+          <UserActivity user={user} />
+          <ManagePanel
+            user={user}
+            onClose={onToggle}
+            onRefresh={onRefresh}
+          />
+        </>
       )}
     </>
   );
@@ -582,6 +583,7 @@ export default function AdminUsersPage() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [skip, setSkip] = useState(0);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [sort, setSort] = useState<"joined" | "last_active">("joined");
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -591,7 +593,8 @@ export default function AdminUsersPage() {
     return () => clearTimeout(t);
   }, [search]);
 
-  const { data, isLoading, refetch } = useAdminUsers(debouncedSearch, skip);
+  const { data, isLoading } = useAdminUsers(debouncedSearch, skip, sort);
+  const refresh = useRefreshAdmin();
   const pagedUsers = data as { users: AdminUser[]; total: number } | undefined;
   const users: AdminUser[] = pagedUsers?.users ?? [];
   const total: number = pagedUsers?.total ?? 0;
@@ -608,13 +611,15 @@ export default function AdminUsersPage() {
           <Btn
             color="ghost"
             size="xs"
-            onClick={() => refetch()}
+            onClick={() => refresh()}
             disabled={isLoading}
           >
             REFRESH ↻
           </Btn>
         }
       />
+
+      <UsageSummary />
 
       {/* Search bar */}
       <div
@@ -670,6 +675,21 @@ export default function AdminUsersPage() {
         <span style={{ fontFamily: ADM.mono, fontSize: 10.5, color: ADM.textDim }}>
           PAGE {currentPage} / {totalPages || 1}
         </span>
+        <span style={{ flex: 1 }} />
+        <span style={{ fontFamily: ADM.mono, fontSize: 10.5, color: ADM.textMuted }}>SORT</span>
+        {(["joined", "last_active"] as const).map((s) => (
+          <Btn
+            key={s}
+            size="xs"
+            color={sort === s ? "green" : "ghost"}
+            onClick={() => {
+              setSort(s);
+              setSkip(0);
+            }}
+          >
+            {s === "joined" ? "Joined" : "Last active"}
+          </Btn>
+        ))}
       </div>
 
       {/* Table */}
@@ -678,7 +698,8 @@ export default function AdminUsersPage() {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "1fr 200px 80px 110px 50px 110px 80px",
+            gridTemplateColumns: COLUMNS,
+            columnGap: 8,
             padding: "8px 14px",
             borderBottom: `1px solid ${ADM.border}`,
             background: ADM.surface2,
@@ -695,9 +716,12 @@ export default function AdminUsersPage() {
           <span>USER / UID</span>
           <span>EMAIL</span>
           <span>TIER</span>
-          <span>STATUS</span>
-          <span style={{ textAlign: "center" }}>⚠</span>
+          <span>ACCOUNT</span>
           <span>JOINED</span>
+          <span>LAST ACTIVE</span>
+          <span>DAYS</span>
+          <span>ADDED</span>
+          <span>USAGE</span>
           <span style={{ textAlign: "right" }}>ACTIONS</span>
         </div>
 
@@ -735,7 +759,7 @@ export default function AdminUsersPage() {
               user={u}
               isExpanded={expandedId === u.id}
               onToggle={() => setExpandedId(expandedId === u.id ? null : u.id)}
-              onRefresh={refetch}
+              onRefresh={refresh}
             />
           ))
         )}

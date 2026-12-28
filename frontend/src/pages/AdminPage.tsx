@@ -7,6 +7,8 @@ import AdminLayout, {
   TopBar,
   Btn,
 } from "../components/AdminLayout";
+import UsageSummary from "../components/admin/UsageSummary";
+import { useRefreshAdmin } from "../hooks/api/useAdminUsage";
 
 const ACTIVITY_LABELS: Record<string, string> = {
   watched: "Watched",
@@ -24,7 +26,8 @@ const TIER_COLOR: Record<string, string> = {
 
 export default function AdminPage() {
   const { data: me } = useUserMe();
-  const { data: stats, isLoading, isError, refetch } = useAdminStats();
+  const { data: stats, isLoading, isError } = useAdminStats();
+  const refresh = useRefreshAdmin();
 
   if (me && me.subscription_tier !== "admin") {
     return (
@@ -123,11 +126,13 @@ export default function AdminPage() {
         crumb="ADMIN /"
         title="Console"
         actions={
-          <Btn color="ghost" size="xs" onClick={() => refetch()}>
+          <Btn color="ghost" size="xs" onClick={() => refresh()}>
             REFRESH ↻
           </Btn>
         }
       />
+
+      <UsageSummary />
 
       {/* KPI band */}
       <div
@@ -265,7 +270,7 @@ export default function AdminPage() {
               marginBottom: 8,
             }}
           >
-            Activity by type
+            Activity by type · last 7d
           </div>
           {sortedActivity.slice(0, 5).map(([type, count]) => {
             const pct = Math.round((count / maxActivity) * 100);
