@@ -16,6 +16,8 @@ export interface AdminJob {
   active: number;
   /** How many of the jobs it queued are still to go. */
   queued_left: number;
+  /** When those will start, if none has yet. */
+  starts_at: string | null;
   /** Null when none finished in the last 7 days. */
   last_run: { ok: boolean; finished_at: string } | null;
   next_run_at: string | null;
@@ -30,6 +32,17 @@ export interface FailedJob {
   may_send: boolean;
 }
 
+/** How many of one kind of job finished; days are Eastern and include today. */
+export interface JobTotals {
+  task: string;
+  label: string;
+  today: number;
+  week: number;
+  month: number;
+  /** In the last 30 days. */
+  failed: number;
+}
+
 export interface JobsOverview {
   version: string | null;
   started_at: string;
@@ -37,6 +50,8 @@ export interface JobsOverview {
   busy: boolean;
   jobs: AdminJob[];
   failed: FailedJob[];
+  /** Missing while the API is still on a version without it. */
+  totals?: JobTotals[];
 }
 
 export interface JobShow {

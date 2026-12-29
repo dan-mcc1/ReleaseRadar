@@ -2,8 +2,8 @@
 person pages read TMDb's data from the database instead of calling TMDb on
 each visit.
 
-A page load reads the stored doc. One older than fresh_for(kind) (24 hours,
-less for shows, seasons and episodes) is still served, and a
+A page load reads the stored doc. One older than fresh_for(kind) (6 days,
+hours for shows, seasons and episodes) is still served, and a
 refresh_title_doc job fetches a new copy in the background; one older than
 SERVE_STALE_FOR, or a title with no doc yet, is fetched from TMDb then and
 there, and stored.
@@ -39,7 +39,11 @@ from app.services.tmdb_client import get, is_not_found
 
 logger = logging.getLogger(__name__)
 
-FRESH_FOR = timedelta(hours=24)
+# Movies and people. Crawlers open thousands of these a day, and movies people
+# track are refreshed by the title sync, so views needn't refresh them daily.
+# Under SERVE_STALE_FOR, so a page in regular use is refreshed in the
+# background and never keeps a visitor waiting on TMDb.
+FRESH_FOR = timedelta(days=6)
 # Airing shows change within a day: the next episode, and new episodes'
 # names, dates and stills. Their docs are refreshed sooner.
 _FRESH_FOR_KIND = {

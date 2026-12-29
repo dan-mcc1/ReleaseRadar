@@ -2,7 +2,7 @@
 import logging
 from sqlalchemy import func, select, union, update
 from sqlalchemy.orm import Session
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from app.models.currently_watching import CurrentlyWatching
 from app.models.movie import Movie
 from app.models.show import Show
@@ -200,21 +200,34 @@ def get_us_show_certification(show_data: dict) -> str | None:
     return us.get("rating") or None if us else None
 
 
-def get_theatrical_release_date(movie_data: dict) -> str | None:
+# A US theatrical date this long after the first one is a re-release.
+RE_RELEASE_AFTER = timedelta(days=180)
+
+
+def us_release_dates(movie_data: dict) -> list[tuple[int, date]]:
+    """TMDb's US release dates as (type, date), in its order. Types: 1
+    premiere, 2 limited, 3 wide, 4 digital, 5 physical, 6 TV."""
     results = movie_data.get("release_dates", {}).get("results", [])
+    us = next((r for r in results if r.get("iso_3166_1") == "US"), None) or {}
+    return [
+        (rd.get("type"), date.fromisoformat(rd["release_date"][:10]))
+        for rd in us.get("release_dates", []) if rd.get("release_date")
+    ]
 
-    us_entry = next(
-        (r for r in results if r.get("iso_3166_1") == "US"),
-        None,
-    )
 
-    if us_entry:
-        for release_type in (3, 2, 1, 4):
-            for rd in us_entry.get("release_dates", []):
-                if rd.get("type") == release_type:
-                    raw = rd.get("release_date", "")
-                    return raw[:10] if raw else None
-
+def get_theatrical_release_date(movie_data: dict) -> str | None:
+    """A movie's US release date: the wide theatrical one, else limited,
+    premiere or digital, else TMDb's main date. Re-releases don't count: TMDb
+    lists them beside the original, in no fixed order."""
+    dates = us_release_dates(movie_data)
+    theatrical = [d for t, d in dates if t in (2, 3)]
+    if theatrical:
+        latest = min(theatrical) + RE_RELEASE_AFTER
+        dates = [(t, d) for t, d in dates if d <= latest]
+    for release_type in (3, 2, 1, 4):
+        for t, d in dates:
+            if t == release_type:
+                return d.isoformat()
     return movie_data.get("release_date") or None
 
 

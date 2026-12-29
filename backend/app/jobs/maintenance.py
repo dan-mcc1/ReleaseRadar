@@ -1,26 +1,16 @@
 """Housekeeping jobs: deleting expired rows and lifting expired penalties."""
 import logging
-from datetime import timedelta
-
-from durable_queue.db import get_connection
-from durable_queue.jobs import delete_completed_jobs
 
 from app.db.session import SessionLocal
 from app.jobs.base import logged_task
 from app.services.activity_service import delete_old_activity, lift_expired_moderation
 from app.services.cache_prune_service import prune_stale_cache
+from app.services.job_history_service import purge
 from app.services.recommendation_service import delete_old_recommendations
 from app.services.sync_service import prune_events
 from app.services.title_doc_service import prune_unviewed
 
 logger = logging.getLogger(__name__)
-
-# How long finished jobs stay visible in `durable-queue ls` and `dead`. Their
-# idempotency keys go with them, which is safe: the longest window any key
-# needs is a day (refresh-show:<id>:<date>).
-JOB_RETENTION = timedelta(days=7)
-# delete_completed_jobs deletes at most this many rows per call.
-PURGE_BATCH = 1000
 
 
 @logged_task
@@ -68,19 +58,13 @@ def prune_cache() -> None:
 
 @logged_task
 def purge_finished_jobs() -> None:
-    """Delete succeeded and dead jobs that finished more than JOB_RETENTION
-    ago, a batch at a time until a batch comes back short."""
-    conn = get_connection()
+    """Delete finished jobs past the limits in job_history_service, keeping
+    daily totals. Deleting and counting commit together, so a retry is
+    harmless."""
+    db = SessionLocal()
     try:
-        total = 0
-        while True:
-            deleted = delete_completed_jobs(
-                conn, JOB_RETENTION.total_seconds(), batch=PURGE_BATCH
-            )
-            total += deleted
-            if deleted < PURGE_BATCH:
-                break
+        deleted = purge(db)
     finally:
-        conn.close()
-    if total:
-        logger.info("job purge: deleted %d finished job(s)", total)
+        db.close()
+    if deleted:
+        logger.info("job purge: deleted %d finished job(s)", deleted)

@@ -231,3 +231,33 @@ def test_admin_page_runs_and_retries_a_job(pg_sessions, monkeypatch):
         wait_for(lambda job, failed: not failed and job["last_run"] and job["last_run"]["ok"])
     finally:
         stop_job_queue(runner)
+
+
+def test_purge_caps_successes_and_keeps_daily_totals(pg_sessions, monkeypatch):
+    from sqlalchemy import text
+    from app.models.job_daily import JobDaily
+    from app.services import job_history_service as history
+    from app.services.admin_jobs_service import jobs
+
+    monkeypatch.setattr(history, "KEEP_SUCCEEDED_PER_TASK", 3)
+    with pg_sessions() as db:
+        for task, status, count, step in [
+            ("refresh_title_doc", "succeeded", 10, "1 minute"),  # the latest 3 stay
+            ("refresh_title", "succeeded", 5, "1 day"),  # not capped
+            ("send_digest", "succeeded", 2, "5 days"),  # the 10-day-old one goes
+            ("send_digest", "dead", 4, "10 days"),  # those 30 and 40 days old go
+        ]:
+            db.execute(text("INSERT INTO jobs (task, status, finished_at) SELECT :task, :status, "
+                            "now() - n * CAST(:step AS interval) FROM generate_series(1, :count) n"),
+                       {"task": task, "status": status, "count": count, "step": step})
+        db.execute(text("INSERT INTO jobs (task) VALUES ('refresh_title_doc')"))
+        db.commit()
+
+        before = history.totals(db, jobs)
+        assert history.purge(db) == 7 + 1 + 2
+        assert history.purge(db) == 0
+        left = db.execute(text("SELECT task, status, count(*) FROM jobs GROUP BY 1, 2 ORDER BY 1, 2")).tuples().all()
+        assert left == [("refresh_title", "succeeded", 5), ("refresh_title_doc", "pending", 1), ("refresh_title_doc", "succeeded", 3),
+                        ("send_digest", "dead", 2), ("send_digest", "succeeded", 1)]
+        assert history.totals(db, jobs) == before
+        assert sum(d.succeeded for d in db.query(JobDaily)) == 8

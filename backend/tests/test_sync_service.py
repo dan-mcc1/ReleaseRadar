@@ -470,6 +470,17 @@ class TestSavedColumns:
         assert movie.release_date == (TODAY + timedelta(days=10) if moves else stored)
         assert movie.vote_average == 8.2
 
+    @pytest.mark.parametrize("listed, expected", [
+        ([(3, "2023-02-10"), (3, "1997-12-19")], "1997-12-19"),
+        ([(3, "2023-02-10"), (2, "2022-10-01")], "2023-02-10"),  # limited, then wide
+        ([(3, "1997-12-19")], "2023-02-10"),  # not a date TMDb has: leave it
+        ([], "2023-02-10"),  # only the worldwide date is left
+    ])
+    def test_a_saved_re_release_date_is_repaired(self, db, listed, expected):
+        self._movie_row(db, release_date=date(2023, 2, 10))
+        movie = self._refreshed(db, release_date="1997-11-01", release_dates=self._us(*listed))
+        assert movie.release_date == date.fromisoformat(expected)
+
     def test_missing_values_keep_the_stored_ones(self, db):
         self._movie_row(db)
         movie = self._refreshed(db, status=None, vote_average=None)

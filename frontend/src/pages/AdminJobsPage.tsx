@@ -51,6 +51,7 @@ function Notice({ children }: { children: ReactNode }) {
 }
 
 function progress(job: AdminJob): string | null {
+  if (job.queued_left && job.starts_at) return `${job.queued_left} waiting, starting ${when(job.starts_at)}`;
   if (job.queued_left) return `Going now, ${job.queued_left} left`;
   if (job.active) return job.active > 1 ? `Going now, ${job.active} left` : "Going now";
   return null;
@@ -253,7 +254,7 @@ function Overview({ data }: { data: JobsOverview }) {
         </div>
       </section>
       <section>
-        <h2 style={title}>Failed in the last week</h2>
+        <h2 style={title}>Failed in the last 30 days</h2>
         {data.failed.length === 0 ? (
           <p style={muted}>Nothing has failed.</p>
         ) : (
@@ -270,6 +271,40 @@ function Overview({ data }: { data: JobsOverview }) {
           </div>
         )}
       </section>
+      {data.totals && <section>
+        <h2 style={title}>How many ran</h2>
+        {data.totals.length === 0 ? (
+          <p style={muted}>Nothing has run in the last 30 days.</p>
+        ) : (
+          <div style={panel}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontVariantNumeric: "tabular-nums" }}>
+              <thead>
+                <tr style={{ background: ADM.surface2 }}>
+                  {["Job", "Today", "7 days", "30 days", "Failed in 30 days"].map((name, i) => (
+                    <th key={name} scope="col" style={{ ...muted, padding: "7px 14px", fontWeight: 500, textAlign: i ? "right" : "left" }}>
+                      {name}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {data.totals.map((t) => (
+                  <tr key={t.task} style={{ borderTop: `1px solid ${ADM.border}` }}>
+                    <th scope="row" style={{ ...muted, padding: "7px 14px", fontWeight: 500, color: ADM.text, textAlign: "left" }}>
+                      {t.label}
+                    </th>
+                    {[t.today, t.week, t.month, t.failed].map((n, i) => (
+                      <td key={i} style={{ ...muted, padding: "7px 14px", textAlign: "right", color: i === 3 && n ? ADM.rose : ADM.textMuted }}>
+                        {n.toLocaleString()}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>}
     </>
   );
 }

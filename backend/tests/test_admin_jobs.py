@@ -133,6 +133,41 @@ def test_overview(admin, db, monkeypatch):
     assert by_task["refresh_show"]["active"] == by_task["dispatch_show_refreshes"]["queued_left"] == 1
 
 
+def test_queued_jobs_waiting_to_start_say_when(admin, db):
+    def row():
+        got = admin.get("/admin/jobs").json()
+        return got["busy"], next(j for j in got["jobs"] if j["task"] == "sync_titles")
+
+    assert row()[1]["starts_at"] is None
+    start = NOW + timedelta(minutes=5)
+    for i in range(2):
+        add_job(db, "refresh_title", {"kind": "tv", "tmdb_id": i}, run_at=start + timedelta(minutes=i))
+    busy, job = row()
+    # Still busy, so the page keeps checking until they start.
+    assert busy and job["queued_left"] == 2
+    assert datetime.fromisoformat(job["starts_at"]).replace(tzinfo=None) == start.replace(tzinfo=None)
+    add_job(db, "refresh_title", {"kind": "tv", "tmdb_id": 9}, status="running")
+    assert row()[1]["starts_at"] is None
+
+
+def test_totals_add_kept_jobs_to_the_daily_counts(admin, db):
+    from app.models.job_daily import JobDaily
+    from app.services.job_history_service import EASTERN, totals
+
+    now = datetime(2026, 12, 20, 12, tzinfo=EASTERN)
+    for days, status in [(0, "succeeded"), (6, "succeeded"), (7, "succeeded"), (29, "dead"), (30, "succeeded")]:
+        add_job(db, "refresh_title_doc", status=status, finished_at=now - timedelta(days=days))
+    add_job(db, "refresh_title_doc")
+    db.add_all([JobDaily(day=(now - timedelta(days=d)).date(), task=t, succeeded=n, failed=1) for d, t, n in [
+        (0, "refresh_title_doc", 100), (6, "refresh_title_doc", 1000), (30, "refresh_title_doc", 5), (8, "send_digest", 4)]])
+    db.commit()
+    assert totals(db, service.jobs, now) == [
+        {"task": "refresh_title_doc", "today": 101, "week": 1102, "month": 1103, "failed": 3},
+        {"task": "send_digest", "today": 0, "week": 0, "month": 4, "failed": 1},
+    ]
+    assert admin.get("/admin/jobs").json()["totals"] is not None
+
+
 def test_a_push_held_for_tonight_is_not_busy(admin, db):
     add_job(db, "send_episode_alert", run_at=NOW + timedelta(hours=5))
     assert admin.get("/admin/jobs").json()["busy"] is False

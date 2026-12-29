@@ -17,6 +17,7 @@ from app.config import settings
 from app.models.movie import Movie
 from app.models.show import Show
 from app.models.user import User
+from app.services import job_history_service
 from app.services.episode_service import tracked_show_ids
 
 STARTED_AT = datetime.now(timezone.utc)
@@ -162,6 +163,10 @@ def retry(db: Session, job_id: int) -> bool:
     return done
 
 
+def _label(task: str) -> str:
+    return BUTTONS[task].label if task in BUTTONS else task.replace("_", " ").capitalize()
+
+
 def overview(db: Session) -> dict:
     """Everything the Jobs page shows."""
     last = select(
@@ -176,6 +181,12 @@ def overview(db: Session) -> dict:
     active = dict(db.execute(
         select(jobs.c.task, func.count())
         .where(jobs.c.status.in_(ACTIVE), jobs.c.task.in_(watched_tasks)).group_by(jobs.c.task)
+    ).tuples().all())
+    # When the jobs a button queued are all held for later: the first's start.
+    held = dict(db.execute(
+        select(jobs.c.task, func.min(jobs.c.run_at))
+        .where(jobs.c.status.in_(ACTIVE), jobs.c.task.in_(watched_tasks)).group_by(jobs.c.task)
+        .having(func.max(jobs.c.status) == "pending", func.min(jobs.c.run_at) > func.now())
     ).tuples().all())
     # Not jobs held for later, such as tonight's episode pushes: the page
     # polls while this is true, and polling keeps the database awake.
@@ -197,6 +208,7 @@ def overview(db: Session) -> dict:
                 "off": _is_off(task),
                 "active": active.get(task, 0),
                 "queued_left": active.get(b.queues, 0) if b.queues else 0,
+                "starts_at": held.get(b.queues) if b.queues else None,
                 "last_run": {"ok": last_runs[task].status == "succeeded",
                              "finished_at": last_runs[task].finished_at} if task in last_runs else None,
                 "next_run_at": next_runs.get(task),
@@ -204,6 +216,7 @@ def overview(db: Session) -> dict:
             for task, b in BUTTONS.items()
         ],
         "failed": _failed(db),
+        "totals": [{"label": _label(t["task"]), **t} for t in job_history_service.totals(db, jobs)],
     }
 
 
@@ -239,7 +252,7 @@ def _failed(db: Session, limit: int = 50) -> list[dict]:
     return [
         {
             "id": r.id,
-            "label": BUTTONS[r.task].label if r.task in BUTTONS else r.task.replace("_", " ").capitalize(),
+            "label": _label(r.task),
             "about": about(r.args),
             "error": (r.last_error or "")[:500],
             "finished_at": r.finished_at,
