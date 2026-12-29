@@ -1,4 +1,4 @@
-"""The title sync engine, running in shadow.
+"""The title sync engine, partly in shadow.
 
 Every tracked title has a title_sync row with a tier and a due time. Due
 titles are refreshed with one combined TMDb call (a show's last two seasons
@@ -7,10 +7,14 @@ reduces the payload to a few facts (status, seasons, episode air dates, US
 streaming services, trailers, votes) and diffs them with the last refresh's,
 recording what changed as title_event rows.
 
-In shadow, nothing reads those events yet and nothing here touches the
-tables the nightly jobs diff against (shows, episodes, providers, videos),
-so the old jobs still find and send every alert. The events are compared
-with what the old jobs sent before any of them is switched over.
+Each refresh also saves the title's rating, status and, for a movie, US
+release date to its show or movie row (_save_columns).
+
+The rest is in shadow: nothing reads the events yet, and nothing here touches
+what the nightly jobs diff against (seasons, in_production, episodes,
+providers, videos), so the old jobs still find and send every alert. The
+events are compared with what the old jobs sent before any of them is
+switched over.
 
 When a title is due:
 - Tier 1 (A), on a watchlist or currently watching, or a tracked show still
@@ -30,10 +34,12 @@ from sqlalchemy import delete, select, union, update
 from sqlalchemy.orm import Session
 
 from app.models.currently_watching import CurrentlyWatching
+from app.models.movie import Movie
 from app.models.show import Show
 from app.models.title_sync import SyncCursor, TitleEvent, TitleSync
 from app.models.watched import Watched
 from app.models.watchlist import Watchlist
+from app.services.media_upsert import get_theatrical_release_date
 from app.services.provider_utils import canonical_provider_id, collapse_us_providers
 from app.services.title_doc_service import APPEND, season_kind, slim, slim_season, store_doc
 from app.services.tmdb_client import get, is_not_found
@@ -62,6 +68,8 @@ FEED_CURSOR = "tmdb_changes"
 # Safety stop: TMDb lists 2-6k changes a day per kind, 100 a page.
 MAX_FEED_PAGES = 500
 KEEP_EVENTS_FOR = timedelta(days=60)
+# A movie's stored date stops following TMDb this long after it.
+DATE_SETTLES_AFTER = timedelta(days=60)
 
 
 # ── Which titles, and when ──
@@ -310,7 +318,7 @@ def facts_of(kind: str, payload: dict) -> dict:
         "vote": [payload.get("vote_average"), payload.get("vote_count")],
     }
     if kind == "movie":
-        facts["release_date"] = payload.get("release_date") or None
+        facts["release_date"] = get_theatrical_release_date(payload)
         return facts
     facts["in_production"] = payload.get("in_production")
     facts["seasons"] = {
@@ -400,10 +408,34 @@ def _store_docs(db: Session, kind: str, tmdb_id: int, payload: dict) -> None:
             store_doc(db, season_kind(int(key.split("/", 1)[1])), tmdb_id, slim_season(season, db))
 
 
+def date_is_settled(stored: date | None, today: date) -> bool:
+    """Whether a movie came out long enough ago to keep its stored date. TMDb
+    lists re-releases beside the original in no fixed order, so following it
+    would move old movies to a re-release."""
+    return stored is not None and stored < today - DATE_SETTLES_AFTER
+
+
+def _save_columns(db: Session, kind: str, tmdb_id: int, facts: dict, today: date) -> None:
+    """Save the rating, status and (movies) US date to the title's row, if it
+    has one. A rating or status TMDb leaves out keeps the stored one; a date
+    it has withdrawn is cleared."""
+    row = db.get(Show if kind == "tv" else Movie, tmdb_id)
+    if row is None:
+        return
+    if facts["status"]:
+        row.status = facts["status"]
+    if facts["vote"][0] is not None:
+        row.vote_average = facts["vote"][0]
+    if kind == "movie" and not date_is_settled(row.release_date, today):
+        released = facts["release_date"]
+        row.release_date = date.fromisoformat(released) if released else None
+
+
 def refresh_title(db: Session, kind: str, tmdb_id: int) -> list[str]:
     """Refresh one tracked title: one TMDb call (two when a show has a new
-    season), its stored pages rewritten, its events recorded, its next due
-    time set. Returns the event types recorded. Commits.
+    season), its stored pages rewritten, its rating, status and date saved,
+    its events recorded, its next due time set. Returns the event types
+    recorded. Commits.
 
     A title TMDb no longer has records title_removed and leaves the sync.
     Other TMDb errors raise, so the job retries; the title stays due."""
@@ -441,6 +473,7 @@ def refresh_title(db: Session, kind: str, tmdb_id: int) -> list[str]:
         return []
     for type_, data in events:
         db.add(TitleEvent(kind=kind, tmdb_id=tmdb_id, type=type_, payload=data))
+    _save_columns(db, kind, tmdb_id, facts, today)
     row.facts = facts
     row.synced_at = now
     next_due = now + _interval(row.tier, facts, today)

@@ -33,7 +33,7 @@ function open(more: Partial<JobsOverview> = {}) {
       jobs: [
         job("refresh_show", "Refresh one show", { warning: "This can email people." }),
         job("refresh_streaming", "Check streaming", { warning: "This can notify people." }),
-        job("update_vote_averages", "Update ratings"),
+        job("sync_collections", "Sync collections"),
         job("dispatch_show_refreshes", "Refresh all", { queued_left: 12 }),
       ],
       ...more,
@@ -62,8 +62,8 @@ describe("AdminJobsPage", () => {
 
   it("runs a quiet job right away", () => {
     open();
-    fireEvent.click(rowOf("Update ratings").getByRole("button", { name: "Run" }));
-    expect(runJob).toHaveBeenCalledWith({ task: "update_vote_averages", show_id: undefined });
+    fireEvent.click(rowOf("Sync collections").getByRole("button", { name: "Run" }));
+    expect(runJob).toHaveBeenCalledWith({ task: "sync_collections", show_id: undefined });
   });
 
   it("asks before a job that can email people", () => {

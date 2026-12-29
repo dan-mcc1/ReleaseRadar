@@ -14,7 +14,6 @@ from app.services import sync_service
 from app.services.air_time_sync_service import sync_air_times as sync_air_times_run
 from app.services.title_doc_service import refresh as refresh_doc
 from app.services.title_recs_service import refresh_title_recs
-from app.services.vote_update_service import update_all_vote_averages
 
 logger = logging.getLogger(__name__)
 
@@ -30,21 +29,6 @@ def refresh_title_recommendations() -> None:
     db = SessionLocal()
     try:
         refresh_title_recs(db)
-    finally:
-        db.close()
-
-
-@logged_task(max_execution_seconds=1800)
-def update_vote_averages() -> None:
-    """
-    Refresh vote_average for every tracked show and movie in one bulk job.
-    The 30-minute ceiling is how long durable-queue keeps its lease alive;
-    past the default 5 minutes the job could be recovered and run twice as
-    the number of tracked titles grows.
-    """
-    db = SessionLocal()
-    try:
-        update_all_vote_averages(db)
     finally:
         db.close()
 
@@ -131,8 +115,7 @@ def refresh_title_doc(kind: str, tmdb_id: int) -> None:
 def sync_titles() -> None:
     """
     Hourly: bring the title sync in line with what people track, then queue a
-    refresh_title job for each title that's due. In shadow: the refreshes
-    record title_event rows and send nothing. Off with TITLE_SYNC_ENABLED.
+    refresh_title job for each title that's due. The refreshes send nothing. Off with TITLE_SYNC_ENABLED.
     """
     if not settings.TITLE_SYNC_ENABLED:
         return
@@ -163,8 +146,9 @@ def sync_changes() -> None:
 def refresh_title(kind: str, tmdb_id: int) -> None:
     """
     Refresh one tracked title for the sync engine: one TMDb call, its stored
-    pages rewritten, its changes recorded as title_event rows. A retry after
-    a failure sees the same old facts, so it records the same events once.
+    pages rewritten, its rating, status and date saved, its changes recorded
+    as title_event rows. A retry after a failure sees the same old facts, so it
+    records the same events once.
     """
     if not settings.TITLE_SYNC_ENABLED:
         return

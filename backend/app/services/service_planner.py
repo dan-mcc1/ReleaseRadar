@@ -14,6 +14,7 @@ movie counts once it's on a service; TV is where "coming up" works.
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
@@ -461,6 +462,10 @@ def users_with_paused_services(db: Session) -> list[str]:
     ]
 
 
+# A movie's date moving by up to this much doesn't earn it a second reminder.
+SAME_RELEASE = timedelta(days=30)
+
+
 def pending_resume_reminders(db: Session, user_id: str, alert_date: date) -> list[dict]:
     """
     Reminders due for a user: on each paused service, titles from their lists
@@ -483,15 +488,15 @@ def pending_resume_reminders(db: Session, user_id: str, alert_date: date) -> lis
     ]
     if not due:
         return []
-    sent = {
-        (row.provider_id, row.content_type, row.content_id, row.release_date)
-        for row in db.query(SentResumeReminder).filter(SentResumeReminder.user_id == user_id)
-    }
+    sent = defaultdict(list)
+    for row in db.query(SentResumeReminder).filter(SentResumeReminder.user_id == user_id):
+        sent[(row.provider_id, row.content_type, row.content_id)].append(row.release_date)
     info = _title_info(db, {(r.content_type, r.content_id) for _, r in due})
     display = _provider_display(db, {cpid for cpid, _ in due})
     out = []
     for cpid, r in sorted(due, key=lambda x: (x[1].date, x[0])):
-        if (cpid, r.content_type, r.content_id, r.date) in sent:
+        slack = SAME_RELEASE if r.content_type == "movie" else timedelta(0)
+        if any(abs(r.date - at) <= slack for at in sent[(cpid, r.content_type, r.content_id)]):
             continue
         item = _release_dict(r, info.get((r.content_type, r.content_id), {}))
         item.update(

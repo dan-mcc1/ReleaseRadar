@@ -25,8 +25,10 @@ It checks three things:
    Changes from the last day are "pending", not missed: the two run at
    different times, so one may not have seen them yet.
 3. State today, for tier-A titles the engine refreshed in the last day: show
-   and movie status, US subscription services, and episode air dates in the
-   seasons the engine fetched, vs the old jobs' tables.
+   and movie status, movie release dates (unless long past), US subscription
+   services, and episode air dates in the seasons the engine fetched, vs the
+   app's tables. The engine saves the statuses and dates itself, so one that
+   differs means a save went wrong.
 
 The old jobs only record streaming changes for titles someone opted in to
 alerts on, so an engine event with no old alert is listed, not counted
@@ -39,7 +41,7 @@ import argparse
 import os
 import sys
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from dotenv import load_dotenv
 
@@ -48,6 +50,7 @@ load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 from sqlalchemy import create_engine, text  # noqa: E402
 
 from app.services.provider_utils import canonical_provider_id  # noqa: E402
+from app.services.sync_service import date_is_settled  # noqa: E402
 
 AGREE_TARGET = 0.98
 PENDING = timedelta(days=1)
@@ -110,10 +113,11 @@ def compare_streaming(old: list[dict], new: list[dict], now: datetime) -> dict:
     return out
 
 
-def compare_state(facts: dict, old: dict) -> list[str]:
+def compare_state(facts: dict, old: dict, today: date | None = None) -> list[str]:
     """Where the engine's facts and the old tables disagree for one title:
     a list of short descriptions, empty when they agree. old holds status,
-    providers (canonical ids) and, for shows, episodes ({"s:e": date})."""
+    providers (canonical ids) and, for shows, episodes ({"s:e": date}) or, for
+    movies, release_date."""
     diffs = []
     if (facts.get("status") or None) != (old.get("status") or None):
         diffs.append(f"status {old.get('status')!r} vs engine {facts.get('status')!r}")
@@ -121,6 +125,10 @@ def compare_state(facts: dict, old: dict) -> list[str]:
     if engine_p != old["providers"]:
         diffs.append(f"services old-only {sorted(old['providers'] - engine_p)}, "
                      f"engine-only {sorted(engine_p - old['providers'])}")
+    if "release_date" in old and old["release_date"] != facts.get("release_date"):
+        stored = date.fromisoformat(old["release_date"]) if old["release_date"] else None
+        if not date_is_settled(stored, today or datetime.now(timezone.utc).date()):
+            diffs.append(f"release date {old['release_date']!r} vs engine {facts.get('release_date')!r}")
     if "episodes" in old:
         fetched = {str(s) for s in facts.get("fetched_seasons") or []}
         engine_e = {k: v for k, v in (facts.get("episodes") or {}).items()
@@ -231,8 +239,8 @@ def read_state(conn, synced_since) -> list[tuple[str, int, str, dict, dict]]:
 
     shows = {i: (name, status) for i, name, status in
              rows("SELECT id, name, status FROM show WHERE id = ANY(:ids)", show_ids)}
-    movies = {i: (title, status) for i, title, status in
-              rows("SELECT id, title, status FROM movie WHERE id = ANY(:ids)", movie_ids)}
+    movies = {i: (title, status, released) for i, title, status, released in
+              rows("SELECT id, title, status, release_date FROM movie WHERE id = ANY(:ids)", movie_ids)}
     providers = defaultdict(set)
     for i, pid in rows("SELECT show_id, provider_id FROM show_provider "
                        "WHERE flatrate AND show_id = ANY(:ids)", show_ids):
@@ -250,10 +258,12 @@ def read_state(conn, synced_since) -> list[tuple[str, int, str, dict, dict]]:
         known = shows.get(i) if kind == "tv" else movies.get(i)
         if known is None:
             continue  # the old jobs don't have it cached; nothing to compare
-        name, status = known
+        name, status = known[:2]
         old = {"status": status, "providers": providers.get((kind, i), set())}
         if kind == "tv":
             old["episodes"] = episodes.get(i, {})
+        else:
+            old["release_date"] = known[2].isoformat() if known[2] else None
         out.append((kind, i, name, facts, old))
     return out
 

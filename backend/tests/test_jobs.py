@@ -122,7 +122,6 @@ class TestSchedules:
         at_3am = daily("03:00", "America/New_York")
         for name, task_name in [
             ("show-refresh", "dispatch_show_refreshes"),
-            ("vote-update", "update_vote_averages"),
             ("cache-prune", "prune_cache"),
             ("job-purge", "purge_finished_jobs"),
         ]:
@@ -497,28 +496,6 @@ class TestRefreshShow:
         from app.jobs.shows import refresh_show
 
         assert get_registered_task("refresh_show").fn is refresh_show
-
-
-class TestUpdateVoteAverages:
-    def test_updates_tracked_shows_vote_average(self, db, seed_users):
-        from app.jobs.catalog import update_vote_averages
-        from app.models.show import Show
-        from app.models.watchlist import Watchlist
-
-        db.add(Show(id=20, name="S", vote_average=5.0, tracking_count=0))
-        db.add(Watchlist(user_id="test-uid-1", content_type="tv", content_id=20))
-        db.commit()
-
-        with patch("app.services.vote_update_service.get", return_value={"vote_average": 7.5}):
-            update_vote_averages()
-
-        db.expire_all()
-        assert db.get(Show, 20).vote_average == 7.5
-
-    def test_registered_with_a_30_minute_ceiling(self):
-        from durable_queue.registry import get_registered_task
-
-        assert get_registered_task("update_vote_averages").max_execution_seconds == 1800
 
 
 class TestPruneCache:

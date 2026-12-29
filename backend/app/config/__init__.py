@@ -95,9 +95,10 @@ class Settings(BaseSettings):
     # first run has been reviewed with scripts/prune_review.py.
     CACHE_PRUNE_ENABLED: bool = False
 
-    # The title sync engine (app/services/sync_service.py), in shadow: it
-    # refreshes tracked titles and records title_event rows but sends nothing.
-    # Set false to stop it.
+    # The title sync engine (app/services/sync_service.py): keeps tracked
+    # titles' ratings, statuses and movie dates current, and records
+    # title_event rows, still in shadow. It sends nothing. Set false to stop
+    # it; nothing else updates those three.
     TITLE_SYNC_ENABLED: bool = True
 
     model_config = SettingsConfigDict(

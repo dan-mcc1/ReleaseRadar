@@ -71,9 +71,9 @@ def test_every_button_is_a_real_job():
 
 
 def test_runs_once_while_active(admin, db):
-    assert run(admin, "update_vote_averages").json() == {"queued": True}
-    assert run(admin, "update_vote_averages").json() == {"queued": False}
-    assert queued(db) == [("update_vote_averages", {})]
+    assert run(admin, "refresh_title_recommendations").json() == {"queued": True}
+    assert run(admin, "refresh_title_recommendations").json() == {"queued": False}
+    assert queued(db) == [("refresh_title_recommendations", {})]
 
 
 def test_one_show_at_a_time(admin, db):
@@ -105,7 +105,7 @@ def test_queue_off(admin, db, monkeypatch):
     add_job(db, "refresh_streaming")
     got = admin.get("/admin/jobs").json()
     assert (got["queue_on"], got["busy"]) == (False, False)
-    assert run(admin, "update_vote_averages").status_code == 409
+    assert run(admin, "refresh_title_recommendations").status_code == 409
     assert admin.post(f"/admin/jobs/{job}/retry").status_code == 409
 
 
@@ -129,7 +129,7 @@ def test_overview(admin, db, monkeypatch):
     assert (got["version"], got["queue_on"], got["busy"]) == ("abc123", True, True)
     assert by_task["sync_collections"]["last_run"]["ok"] is True
     assert by_task["sync_collections"]["next_run_at"]
-    assert by_task["update_vote_averages"]["last_run"] is None
+    assert by_task["refresh_title_recommendations"]["last_run"] is None
     assert by_task["refresh_show"]["active"] == by_task["dispatch_show_refreshes"]["queued_left"] == 1
 
 
