@@ -29,7 +29,10 @@ export const ADM = {
 const NAV_GROUPS = [
   {
     title: "OVERVIEW",
-    items: [{ id: "console", label: "Console", icon: "◉", to: "/admin" }],
+    items: [
+      { id: "console", label: "Console", icon: "◉", to: "/admin" },
+      { id: "jobs", label: "Jobs", icon: "↻", to: "/admin/jobs" },
+    ],
   },
   {
     title: "MODERATION",
@@ -49,6 +52,7 @@ const NAV_GROUPS = [
 function getActiveId(pathname: string) {
   if (pathname.startsWith("/admin/moderation")) return "moderation";
   if (pathname.startsWith("/admin/users")) return "users";
+  if (pathname.startsWith("/admin/jobs")) return "jobs";
   if (pathname.startsWith("/admin/feedback")) return "feedback";
   return "console";
 }

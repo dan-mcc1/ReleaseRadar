@@ -154,6 +154,8 @@ export const queryKeys = {
   adminUsers: (search: string, skip: number, sort: string) =>
     ["admin", "users", search, skip, sort] as const,
   adminUsage: () => ["admin", "usage"] as const,
+  adminJobs: () => ["admin", "jobs"] as const,
+  adminJobShows: (search: string) => ["admin", "job-shows", search] as const,
   adminUserActivity: (userId: string) => ["admin", "activity", userId] as const,
 
   // Moderation

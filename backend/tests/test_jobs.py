@@ -378,6 +378,16 @@ class TestDispatchShowRefreshes:
         db.expire_all()
         assert db.get(Genre, 1) is not None  # committed
 
+    def test_manual_run_has_its_own_keys(self, db):
+        from app.jobs import shows
+
+        calls = []
+        with patch.object(shows, "enqueue_many", _fake_enqueue_many(calls)), \
+             patch.object(shows, "active_show_ids", lambda db, day: [10]), \
+             patch.object(shows, "datetime", _EveningInNewYork):
+            shows.dispatch_show_refreshes(run="r1")
+        assert calls[0][2] == ["refresh-show:10:2026-10-11:r1"]
+
     def test_no_shows_queues_nothing(self, db, caplog):
         from app.jobs import shows
 
@@ -445,7 +455,7 @@ class TestRefreshShow:
 
         db.expire_all()
         assert db.get(Episode, 80001).name == "Pilot"
-        assert db.query(Watchlist).filter_by(content_id=800).first() is not None
+        assert db.query(Watchlist).filter_by(content_id=800).one().added_by_job is True
         assert db.query(Watched).filter_by(content_id=800).first() is None
         assert db.query(Watched).filter_by(content_id=801).first() is not None
         assert email.call_count == 1
