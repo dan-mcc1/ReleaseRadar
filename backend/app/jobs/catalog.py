@@ -102,7 +102,8 @@ def send_trailer_alerts(user_id: str, alerts: list[dict], key: str) -> None:
 def refresh_title_doc(kind: str, tmdb_id: int) -> None:
     """
     Re-fetch one stored title page from TMDb. Queued by a page view that
-    found the stored copy over a day old. An upsert, so a retry is harmless.
+    found the stored copy due for one (title_doc_service.fresh_for).
+    An upsert, so a retry is harmless.
     """
     db = SessionLocal()
     try:

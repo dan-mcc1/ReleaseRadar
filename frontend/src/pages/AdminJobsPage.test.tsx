@@ -23,13 +23,13 @@ const runJob = vi.fn();
 const retryJob = vi.fn();
 const job = (task: string, label: string, more: Partial<AdminJob> = {}): AdminJob => ({
   task, label, description: "", warning: null, off: false, active: 0, queued_left: 0,
-  last_run: null, next_run_at: null, ...more,
+  last_run: null, next_run_at: null, starts_at: null, ...more,
 });
 
 function open(more: Partial<JobsOverview> = {}) {
   vi.mocked(useAdminJobs).mockReturnValue({
     data: {
-      version: "abcdef1234", started_at: "2026-12-28T20:00:00Z", queue_on: true, busy: false, failed: [],
+      version: "abcdef1234", started_at: "2026-12-28T20:00:00Z", queue_on: true, busy: false, failed: [], totals: [],
       jobs: [
         job("refresh_show", "Refresh one show", { warning: "This can email people." }),
         job("refresh_streaming", "Check streaming", { warning: "This can notify people." }),
@@ -64,6 +64,28 @@ describe("AdminJobsPage", () => {
     open();
     fireEvent.click(rowOf("Sync collections").getByRole("button", { name: "Run" }));
     expect(runJob).toHaveBeenCalledWith({ task: "sync_collections", show_id: undefined });
+  });
+
+  it("says when queued jobs will start", () => {
+    const starts_at = "2026-12-28T20:05:00Z";
+    open({ jobs: [job("sync_titles", "Sync due titles", { queued_left: 400, starts_at })] });
+    const row = rowOf("Sync due titles");
+    expect(row.getByText(/^400 waiting, starting .*:05/)).toBeInTheDocument();
+    expect(row.getByRole("button", { name: "Run" })).toBeDisabled();
+  });
+
+  it("still loads when the API doesn't send totals yet", () => {
+    open({ totals: undefined });
+    expect(screen.getByText("Run a job")).toBeInTheDocument();
+    expect(screen.queryByText("How many ran")).not.toBeInTheDocument();
+  });
+
+  it("shows how many of each job ran", () => {
+    open({ totals: [{ task: "refresh_title_doc", label: "Refresh title doc", today: 13151, week: 97735, month: 97735, failed: 2 }] });
+    const row = within(screen.getByRole("rowheader", { name: "Refresh title doc" }).closest("tr")!);
+    expect(row.getAllByRole("cell").map((c) => c.textContent)).toEqual(
+      [13151, 97735, 97735, 2].map((n) => n.toLocaleString()),
+    );
   });
 
   it("asks before a job that can email people", () => {

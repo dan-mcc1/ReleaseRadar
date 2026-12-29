@@ -750,3 +750,27 @@ class TestUpsertSeasonsForShow:
         db.expire_all()
         rows = db.query(Season).filter_by(show_id=79744, season_number=9).all()
         assert [(s.id, s.episode_count) for s in rows] == [(514233, 10)]
+
+
+class TestReReleases:
+    """TMDb lists a re-release beside the original, in no fixed order."""
+
+    @pytest.mark.parametrize("listed, expected", [
+        # Titanic: the wide re-release comes first in the list.
+        ([(1, "1997-12-14"), (3, "2023-02-10"), (2, "2012-04-04"), (3, "1997-12-19")], "1997-12-19"),
+        # Star Wars: opened limited, and every wide date is a re-release.
+        ([(2, "1977-05-25"), (3, "1997-01-31"), (3, "1978-07-21")], "1977-05-25"),
+        # A limited opening shortly before the wide one: the wide date.
+        ([(2, "2019-10-11"), (3, "2019-11-01")], "2019-11-01"),
+        # Two wide dates for one release: TMDb's first, as before.
+        ([(3, "2025-11-21"), (1, "2025-11-17"), (3, "2025-11-20")], "2025-11-21"),
+        # Never in theaters.
+        ([(5, "2026-05-01"), (4, "2026-04-09")], "2026-04-09"),
+        ([(3, ""), (4, "2026-04-09")], "2026-04-09"),
+    ])
+    def test_the_original_release_is_used(self, listed, expected):
+        from app.services.media_upsert import get_theatrical_release_date
+
+        assert get_theatrical_release_date({"release_date": "1900-01-01", "release_dates": {"results": [
+            {"iso_3166_1": "US", "release_dates": [
+                {"type": t, "release_date": d and f"{d}T00:00:00.000Z"} for t, d in listed]}]}}) == expected

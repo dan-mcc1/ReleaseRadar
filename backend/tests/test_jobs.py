@@ -123,7 +123,6 @@ class TestSchedules:
         for name, task_name in [
             ("show-refresh", "dispatch_show_refreshes"),
             ("cache-prune", "prune_cache"),
-            ("job-purge", "purge_finished_jobs"),
         ]:
             assert Schedule(name, task_name, {}, at_3am) in SCHEDULES
 
@@ -511,30 +510,17 @@ class TestPruneCache:
 
 
 class TestPurgeFinishedJobs:
-    def test_deletes_week_old_jobs_until_a_short_batch(self):
-        from app.jobs import maintenance
+    def test_runs_the_purge_every_hour(self, caplog):
+        from durable_queue.scheduler import hourly
+        from app.jobs import SCHEDULES, Schedule, maintenance
 
-        conn = MagicMock()
-        with patch.object(maintenance, "get_connection", return_value=conn), \
-             patch.object(maintenance, "delete_completed_jobs",
-                          side_effect=[1000, 1000, 3]) as delete:
+        with patch.object(maintenance, "purge", return_value=3) as purge, \
+             caplog.at_level(logging.INFO):
             maintenance.purge_finished_jobs()
 
-        assert delete.call_args_list == [call(conn, 7 * 24 * 3600.0, batch=1000)] * 3
-        conn.close.assert_called_once()
-
-    def test_closes_its_connection_when_the_delete_fails(self):
-        import psycopg
-        from app.jobs import maintenance
-
-        conn = MagicMock()
-        with patch.object(maintenance, "get_connection", return_value=conn), \
-             patch.object(maintenance, "delete_completed_jobs",
-                          side_effect=psycopg.OperationalError("gone")), \
-             pytest.raises(psycopg.OperationalError):
-            maintenance.purge_finished_jobs()
-
-        conn.close.assert_called_once()
+        purge.assert_called_once()
+        assert "deleted 3" in caplog.text
+        assert Schedule("job-purge", "purge_finished_jobs", {}, hourly(0)) in SCHEDULES
 
 
 class TestDailyJobs:

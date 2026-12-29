@@ -39,7 +39,11 @@ from app.models.show import Show
 from app.models.title_sync import SyncCursor, TitleEvent, TitleSync
 from app.models.watched import Watched
 from app.models.watchlist import Watchlist
-from app.services.media_upsert import get_theatrical_release_date
+from app.services.media_upsert import (
+    RE_RELEASE_AFTER,
+    get_theatrical_release_date,
+    us_release_dates,
+)
 from app.services.provider_utils import canonical_provider_id, collapse_us_providers
 from app.services.title_doc_service import APPEND, season_kind, slim, slim_season, store_doc
 from app.services.tmdb_client import get, is_not_found
@@ -409,13 +413,12 @@ def _store_docs(db: Session, kind: str, tmdb_id: int, payload: dict) -> None:
 
 
 def date_is_settled(stored: date | None, today: date) -> bool:
-    """Whether a movie came out long enough ago to keep its stored date. TMDb
-    lists re-releases beside the original in no fixed order, so following it
-    would move old movies to a re-release."""
+    """Whether a movie came out long enough ago to keep its stored date, so
+    later edits on TMDb, often for a re-release, don't move old movies."""
     return stored is not None and stored < today - DATE_SETTLES_AFTER
 
 
-def _save_columns(db: Session, kind: str, tmdb_id: int, facts: dict, today: date) -> None:
+def _save_columns(db: Session, kind: str, tmdb_id: int, facts: dict, payload: dict, today: date) -> None:
     """Save the rating, status and (movies) US date to the title's row, if it
     has one. A rating or status TMDb leaves out keeps the stored one; a date
     it has withdrawn is cleared."""
@@ -426,9 +429,16 @@ def _save_columns(db: Session, kind: str, tmdb_id: int, facts: dict, today: date
         row.status = facts["status"]
     if facts["vote"][0] is not None:
         row.vote_average = facts["vote"][0]
-    if kind == "movie" and not date_is_settled(row.release_date, today):
-        released = facts["release_date"]
-        row.release_date = date.fromisoformat(released) if released else None
+    if kind == "movie":
+        released = date.fromisoformat(facts["release_date"]) if facts["release_date"] else None
+        # A US date far later than the original: a re-release's, saved before
+        # those were told apart.
+        re_release = (
+            released and row.release_date and row.release_date - released > RE_RELEASE_AFTER
+            and any(d == row.release_date for _, d in us_release_dates(payload))
+        )
+        if re_release or not date_is_settled(row.release_date, today):
+            row.release_date = released
 
 
 def refresh_title(db: Session, kind: str, tmdb_id: int) -> list[str]:
@@ -473,7 +483,7 @@ def refresh_title(db: Session, kind: str, tmdb_id: int) -> list[str]:
         return []
     for type_, data in events:
         db.add(TitleEvent(kind=kind, tmdb_id=tmdb_id, type=type_, payload=data))
-    _save_columns(db, kind, tmdb_id, facts, today)
+    _save_columns(db, kind, tmdb_id, facts, payload, today)
     row.facts = facts
     row.synced_at = now
     next_due = now + _interval(row.tier, facts, today)

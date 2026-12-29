@@ -53,7 +53,7 @@ class TestReadPath:
     def test_stale_copy_is_served_and_one_refresh_queued(self, client, db):
         with patch(TMDB_GET, return_value=_movie()):
             client.get("/movies/42/info")
-        _age(db, "movie", 42, fetched_at=timedelta(hours=25))
+        _age(db, "movie", 42, fetched_at=timedelta(days=6, hours=1))
 
         with patch(TMDB_GET) as tmdb, patch(ENQUEUE) as enqueue:
             first = client.get("/movies/42/info")
@@ -72,7 +72,7 @@ class TestReadPath:
     def test_stale_copy_still_served_when_queueing_fails(self, client, db):
         with patch(TMDB_GET, return_value=_movie()):
             client.get("/movies/42/info")
-        _age(db, "movie", 42, fetched_at=timedelta(days=3))
+        _age(db, "movie", 42, fetched_at=timedelta(days=6, hours=1))
         with patch(ENQUEUE, side_effect=RuntimeError("queue down")):
             r = client.get("/movies/42/info")
         assert r.status_code == 200
@@ -142,7 +142,7 @@ class TestConnectionUse:
     def test_refresh_key_changes_daily(self, db):
         with patch(TMDB_GET, return_value=_movie()):
             title_doc_service.get_doc(db, "movie", 42)
-        _age(db, "movie", 42, fetched_at=timedelta(hours=30))
+        _age(db, "movie", 42, fetched_at=timedelta(days=6, hours=1))
         with patch(ENQUEUE) as enqueue:
             title_doc_service.get_doc(db, "movie", 42)
         today = datetime.now(timezone.utc).date().isoformat()
@@ -383,7 +383,7 @@ class TestOtherKinds:
 class TestFreshnessByKind:
     def test_windows(self):
         f = title_doc_service.fresh_for
-        assert f("movie") == f("person") == timedelta(hours=24)
+        assert f("movie") == f("person") == timedelta(days=6) < title_doc_service.SERVE_STALE_FOR
         assert f("tv") == timedelta(hours=6)
         assert f("season:2") == f("episode:2:3") == timedelta(hours=3)
 
