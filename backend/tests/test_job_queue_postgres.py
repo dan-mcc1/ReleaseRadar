@@ -199,12 +199,12 @@ def test_admin_page_runs_and_retries_a_job(pg_sessions, monkeypatch):
         if len(runs) == 1:
             raise RuntimeError("TMDb is down")
 
-    monkeypatch.setattr(catalog, "update_all_vote_averages", flaky)
+    monkeypatch.setattr(catalog, "daily_refresh", flaky)
 
     def row():
         with pg_sessions() as db:
             overview = service.overview(db)
-        return next(j for j in overview["jobs"] if j["task"] == "update_vote_averages"), overview["failed"]
+        return next(j for j in overview["jobs"] if j["task"] == "sync_collections"), overview["failed"]
 
     def wait_for(done):
         deadline = time.monotonic() + 20
@@ -215,8 +215,8 @@ def test_admin_page_runs_and_retries_a_job(pg_sessions, monkeypatch):
         raise AssertionError(row())
 
     with pg_sessions() as db:
-        assert service.run(db, "update_vote_averages") is True
-        assert service.run(db, "update_vote_averages") is False
+        assert service.run(db, "sync_collections") is True
+        assert service.run(db, "sync_collections") is False
         # Out of attempts on the first failure.
         db.execute(service.jobs.update().values(attempts=4))
         db.commit()

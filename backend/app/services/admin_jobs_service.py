@@ -68,9 +68,8 @@ BUTTONS = {
     "refresh_trailer_videos": Button(
         "Check trailers", "Look for new official trailers.",
         "This can email and notify people about new trailers.", "send_trailer_alerts"),
-    "update_vote_averages": Button("Update ratings", "TMDb scores for every tracked title."),
     "sync_titles": Button(
-        "Sync due titles", "The new sync engine: refresh the titles that are due.",
+        "Sync due titles", "Ratings, statuses and movie dates for the titles that are due.",
         queues="refresh_title"),
     "sync_changes": Button("Read TMDb's change feed", "Mark the titles TMDb changed as due for a sync."),
     "sync_air_times": Button("Update air times", "Exact episode times from TVmaze, a batch at a time."),

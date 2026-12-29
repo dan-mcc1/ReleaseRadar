@@ -404,3 +404,97 @@ class TestJobs:
         db.commit()
         assert sync_service.prune_events(db) == 1
         assert [e.type for e in db.query(TitleEvent)] == ["y"]
+
+
+class TestSavedColumns:
+    """The rating, status and US date a refresh writes to the show or movie."""
+
+    def _us(self, *dates):
+        return {"results": [{"iso_3166_1": "US", "release_dates": [
+            {"type": t, "release_date": f"{d}T00:00:00.000Z"} for t, d in dates]}]}
+
+    def _movie_row(self, db, release_date=TODAY + timedelta(days=60), **kw):
+        from app.models.movie import Movie
+
+        db.add(Movie(id=42, title="Dune", status="Post Production", vote_average=7.1,
+                     release_date=release_date, **kw))
+        db.commit()
+        _track(db, "movie", 42)
+        _sync_row(db, "movie", 42)
+
+    def _refreshed(self, db, **payload):
+        from app.models.movie import Movie
+
+        _refresh(db, _movie(**payload), "movie", 42)
+        db.expire_all()
+        return db.get(Movie, 42)
+
+    def test_show_status_and_rating_only(self, db):
+        from app.models.show import Show
+
+        db.add(Show(id=1396, name="Show", status="Returning Series", in_production=True,
+                    number_of_seasons=1, vote_average=7.1))
+        db.commit()
+        _track(db)
+        _sync_row(db)
+        _refresh(db, _show(status="Ended", vote_average=8.2))
+        db.expire_all()
+        show = db.get(Show, 1396)
+        assert (show.status, show.vote_average) == ("Ended", 8.2)
+        # The nightly show refresh still owns these.
+        assert (show.in_production, show.number_of_seasons) == (True, 1)
+
+    def test_movie_gets_the_us_theatrical_date(self, db):
+        self._movie_row(db)
+        movie = self._refreshed(db, status="Released", vote_average=8.2, release_date=_days(30),
+                                release_dates=self._us((1, _days(29)), (3, _days(32))))
+        assert (movie.status, movie.vote_average) == ("Released", 8.2)
+        assert movie.release_date == TODAY + timedelta(days=32)
+        assert db.get(TitleSync, ("movie", 42)).facts["release_date"] == _days(32)
+
+    def test_movie_without_a_us_date_uses_the_main_one(self, db):
+        self._movie_row(db)
+        assert self._refreshed(db, release_date=_days(30)).release_date == TODAY + timedelta(days=30)
+
+    def test_a_withdrawn_date_is_cleared_and_a_first_one_saved(self, db):
+        self._movie_row(db)
+        assert self._refreshed(db, release_date="").release_date is None
+        assert self._refreshed(db, release_date=_days(90)).release_date == TODAY + timedelta(days=90)
+
+    @pytest.mark.parametrize("days_ago, moves", [(58, True), (62, False)])
+    def test_a_movie_long_out_keeps_its_date(self, db, days_ago, moves):
+        # TMDb lists a re-release beside the original, in no fixed order.
+        stored = TODAY - timedelta(days=days_ago)
+        self._movie_row(db, release_date=stored)
+        movie = self._refreshed(db, vote_average=8.2, release_dates=self._us((3, _days(10)), (3, stored)))
+        assert movie.release_date == (TODAY + timedelta(days=10) if moves else stored)
+        assert movie.vote_average == 8.2
+
+    def test_missing_values_keep_the_stored_ones(self, db):
+        self._movie_row(db)
+        movie = self._refreshed(db, status=None, vote_average=None)
+        assert (movie.status, movie.vote_average) == ("Post Production", 7.1)
+
+    def test_a_title_with_no_row_yet_is_left_to_whoever_adds_it(self, db):
+        from app.models.movie import Movie
+
+        _track(db, "movie", 42)
+        _sync_row(db, "movie", 42)
+        _refresh(db, _movie(), "movie", 42)
+        assert db.get(Movie, 42) is None
+        assert db.get(TitleSync, ("movie", 42)).synced_at is not None
+
+    def test_untracked_during_the_refresh_writes_nothing(self, db):
+        from app.models.movie import Movie
+
+        self._movie_row(db)
+
+        def untrack(*args, **kwargs):
+            db.query(TitleSync).delete()
+            db.commit()
+            return _movie(status="Released")
+
+        with patch(GET, side_effect=untrack):
+            sync_service.refresh_title(db, "movie", 42)
+        db.expire_all()
+        assert db.get(Movie, 42).status == "Post Production"

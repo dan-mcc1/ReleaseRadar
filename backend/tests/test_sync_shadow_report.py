@@ -78,3 +78,17 @@ class TestState:
     def test_movies_have_no_episodes(self):
         assert compare_state({"status": "Released", "providers": {}},
                              {"status": "Released", "providers": set()}) == []
+
+    def test_movie_dates(self):
+        today = NOW.date()
+        facts = {"status": "Released", "providers": {}, "release_date": "2026-12-25"}
+
+        def dates(stored):
+            old = {"status": "Released", "providers": set(), "release_date": stored}
+            return compare_state(facts, old, today)
+
+        assert dates("2026-12-25") == []
+        assert dates("2026-12-18") == ["release date '2026-12-18' vs engine '2026-12-25'"]
+        assert dates(None) == ["release date None vs engine '2026-12-25'"]
+        # The engine leaves a date this old alone, so it isn't a difference.
+        assert dates("1997-12-19") == []

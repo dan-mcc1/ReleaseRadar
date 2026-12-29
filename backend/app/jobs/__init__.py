@@ -47,13 +47,12 @@ SCHEDULES = [
     Schedule("episode-alerts", "dispatch_episode_alerts", {}, hourly(0)),
     # Hourly rather than nightly so a title tracked today feeds For You today.
     Schedule("title-recs", "refresh_title_recommendations", {}, hourly(0)),
-    # The title sync engine (shadow): queue the titles due this hour.
+    # The title sync engine: queue the titles due this hour.
     Schedule("title-sync", "sync_titles", {}, hourly(0)),
     # Exact episode air times from TVmaze, for shows it changed or not read yet.
     Schedule("air-times", "sync_air_times", {}, hourly(0)),
     # Nightly. All at 3am Eastern so Neon wakes once; none depends on another.
     Schedule("show-refresh", "dispatch_show_refreshes", {}, daily("03:00", "America/New_York")),
-    Schedule("vote-update", "update_vote_averages", {}, daily("03:00", "America/New_York")),
     Schedule("cache-prune", "prune_cache", {}, daily("03:00", "America/New_York")),
     Schedule("job-purge", "purge_finished_jobs", {}, daily("03:00", "America/New_York")),
     # Yesterday's TMDb change feeds (UTC days), for the title sync.

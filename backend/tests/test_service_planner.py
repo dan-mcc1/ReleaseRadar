@@ -272,6 +272,26 @@ class TestResumeReminders:
         self._pause(db, NETFLIX)
         assert pending_resume_reminders(db, "test-uid-1", TODAY + timedelta(days=14)) == []
 
+    @pytest.mark.parametrize("moved_by, reminded", [(1, False), (-30, False), (31, True)])
+    def test_a_movie_whose_date_shifts_isnt_reminded_twice(self, db, planner_world, moved_by, reminded):
+        from app.models.movie import Movie
+        from app.models.provider import MovieProvider
+        from app.models.sent_resume_reminder import SentResumeReminder
+        from app.models.watchlist import Watchlist
+        from app.services.service_planner import pending_resume_reminders
+
+        out = TODAY + timedelta(days=5)
+        db.add(Movie(id=900300, title="Moved", release_date=out, tracking_count=1))
+        db.add(MovieProvider(movie_id=900300, provider_id=NETFLIX, flatrate=True))
+        db.add(Watchlist(user_id="test-uid-1", content_type="movie", content_id=900300))
+        db.commit()
+        self._pause(db, NETFLIX)
+        assert [a["title"] for a in pending_resume_reminders(db, "test-uid-1", TODAY)] == ["Moved"]
+        db.add(SentResumeReminder(user_id="test-uid-1", provider_id=NETFLIX, content_type="movie",
+                                  content_id=900300, release_date=out - timedelta(days=moved_by)))
+        db.commit()
+        assert bool(pending_resume_reminders(db, "test-uid-1", TODAY)) is reminded
+
 
 class TestResumeReminderJobs:
     def _setup(self, db):
