@@ -35,8 +35,6 @@ EASTERN = ZoneInfo("America/New_York")
 USED_WITHIN = timedelta(days=7)
 USING_WITHIN = timedelta(days=14)
 NEW_FOR = timedelta(days=7)
-# The hour the nightly job puts returning shows back on watchlists.
-NIGHTLY_HOUR = 3
 
 # People whose visit was just saved, so most requests don't write.
 _recent_visits: TTLCache = TTLCache(maxsize=10_000, ttl=3600)
@@ -71,7 +69,8 @@ def record_visit(user_id: str) -> None:
 
 
 def _actions(user_id: str | None = None):
-    """Every dated thing people did, as one subquery."""
+    """Every dated thing people did, as one subquery. Not the shows a refresh
+    put back on their watchlist."""
     def source(model, kind, at, content_type=None, content_id=None):
         query = select(
             model.user_id.label("user_id"),
@@ -83,7 +82,8 @@ def _actions(user_id: str | None = None):
         return query.where(model.user_id == user_id) if user_id else query
 
     return union_all(
-        source(Watchlist, "watchlist", Watchlist.added_at),
+        source(Watchlist, "watchlist", Watchlist.added_at)
+        .where(Watchlist.added_by_job.is_(False)),
         source(CurrentlyWatching, "watching", CurrentlyWatching.added_at),
         source(Watched, "watched", Watched.watched_at),
         source(EpisodeWatched, "episode", EpisodeWatched.watched_at,
@@ -93,15 +93,8 @@ def _actions(user_id: str | None = None):
     ).subquery()
 
 
-def _is_nightly(kind: str, content_type: str, at: datetime) -> bool:
-    """A show the nightly job put back on a watchlist, not something the
-    person did."""
-    return (kind == "watchlist" and content_type == "tv"
-            and _aware(at).astimezone(EASTERN).hour == NIGHTLY_HOUR)
-
-
 def _action_hours(db: Session, user_ids: list[str] | None = None) -> list[tuple[str, datetime, int]]:
-    """(user id, UTC hour, number of actions), without the nightly job's rows.
+    """(user id, UTC hour, number of actions).
     Grouped by hour because Eastern days start on one, so days can be worked
     out here instead of in each database's own time zone functions."""
     a = _actions()
@@ -109,17 +102,13 @@ def _action_hours(db: Session, user_ids: list[str] | None = None) -> list[tuple[
         hour = func.to_char(func.timezone("UTC", a.c.at), "YYYY-MM-DD HH24")
     else:
         hour = func.strftime("%Y-%m-%d %H", a.c.at)
-    query = select(a.c.user_id, hour, a.c.kind, a.c.content_type, func.count())
+    query = select(a.c.user_id, hour, func.count())
     if user_ids is not None:
         query = query.where(a.c.user_id.in_(user_ids))
-    out = []
-    for user_id, h, kind, content_type, count in db.execute(
-        query.group_by(a.c.user_id, hour, a.c.kind, a.c.content_type)
-    ):
-        at = datetime.strptime(h, "%Y-%m-%d %H").replace(tzinfo=timezone.utc)
-        if not _is_nightly(kind, content_type, at):
-            out.append((user_id, at, count))
-    return out
+    return [
+        (user_id, datetime.strptime(h, "%Y-%m-%d %H").replace(tzinfo=timezone.utc), count)
+        for user_id, h, count in db.execute(query.group_by(a.c.user_id, hour))
+    ]
 
 
 @dataclass
@@ -213,8 +202,6 @@ def recent_actions(db: Session, user_id: str, limit: int = 50) -> list[dict]:
     ).all()
     entries: dict[tuple, dict] = {}
     for at, kind, content_type, content_id in rows:
-        if _is_nightly(kind, content_type, at):
-            continue
         key = (kind, content_type, content_id, _eastern_day(at) if kind == "episode" else at)
         if key in entries:
             entries[key]["count"] += 1

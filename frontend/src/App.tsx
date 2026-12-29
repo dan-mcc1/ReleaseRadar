@@ -55,6 +55,7 @@ const BillingSettings = lazy(() => import("./pages/BillingSettings"));
 const AdminPage = lazy(() => import("./pages/AdminPage"));
 const AdminModerationPage = lazy(() => import("./pages/AdminModerationPage"));
 const AdminUsersPage = lazy(() => import("./pages/AdminUsersPage"));
+const AdminJobsPage = lazy(() => import("./pages/AdminJobsPage"));
 const News = lazy(() => import("./pages/News"));
 const CommunityGuidelines = lazy(() => import("./pages/CommunityGuidelines"));
 const FeedbackPage = lazy(() => import("./pages/FeedbackPage"));
@@ -293,6 +294,14 @@ function App() {
             element={
               <ProtectedRoute>
                 <AdminUsersPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/jobs"
+            element={
+              <ProtectedRoute>
+                <AdminJobsPage />
               </ProtectedRoute>
             }
           />

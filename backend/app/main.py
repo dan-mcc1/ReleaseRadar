@@ -59,6 +59,7 @@ from app.routers import (
     calendar,
     shelf,
     admin,
+    admin_jobs,
     billing,
     dev,
     news,
@@ -330,6 +331,7 @@ app.include_router(community.router, prefix="/communities", tags=["communities"]
 app.include_router(calendar.router, prefix="/calendar", tags=["calendar"])
 app.include_router(shelf.router, prefix="/shelf", tags=["shelf"])
 app.include_router(admin.router, prefix="/admin", tags=["admin"])
+app.include_router(admin_jobs.router, prefix="/admin", tags=["admin"])
 app.include_router(billing.router, prefix="/billing", tags=["billing"])
 app.include_router(
     news.router, prefix="/news", tags=["news"], dependencies=PUBLIC_RATE_LIMIT

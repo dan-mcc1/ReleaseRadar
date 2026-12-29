@@ -184,3 +184,50 @@ def test_episode_alert_jobs_wait_for_their_send_time(pg_sessions, monkeypatch):
             "SELECT status, run_at FROM jobs WHERE task = 'send_episode_alert'"
         ).fetchall()
     assert rows == [("pending", send_at)]
+
+
+def test_admin_page_runs_and_retries_a_job(pg_sessions, monkeypatch):
+    from app.config import settings
+    from app.jobs import catalog, start_job_queue, stop_job_queue
+    from app.services import admin_jobs_service as service
+
+    monkeypatch.setattr(settings, "RUN_JOB_QUEUE", True)
+    runs = []
+
+    def flaky(db):
+        runs.append(1)
+        if len(runs) == 1:
+            raise RuntimeError("TMDb is down")
+
+    monkeypatch.setattr(catalog, "update_all_vote_averages", flaky)
+
+    def row():
+        with pg_sessions() as db:
+            overview = service.overview(db)
+        return next(j for j in overview["jobs"] if j["task"] == "update_vote_averages"), overview["failed"]
+
+    def wait_for(done):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if done(*row()):
+                return
+            time.sleep(0.2)
+        raise AssertionError(row())
+
+    with pg_sessions() as db:
+        assert service.run(db, "update_vote_averages") is True
+        assert service.run(db, "update_vote_averages") is False
+        # Out of attempts on the first failure.
+        db.execute(service.jobs.update().values(attempts=4))
+        db.commit()
+
+    runner = start_job_queue(TEST_URL)
+    try:
+        wait_for(lambda job, failed: failed)
+        job, failed = row()
+        assert job["last_run"]["ok"] is False and job["next_run_at"] and "TMDb is down" in failed[0]["error"]
+        with pg_sessions() as db:
+            assert service.retry(db, failed[0]["id"]) is True
+        wait_for(lambda job, failed: not failed and job["last_run"] and job["last_run"]["ok"])
+    finally:
+        stop_job_queue(runner)

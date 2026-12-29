@@ -718,6 +718,16 @@ def _refresh_one_show(show_id: int, show_name: str) -> None:
 ENDED_SHOW_REFRESH_DAYS = 7
 
 
+def tracked_show_ids():
+    """Subquery (one column, content_id) of the shows on anyone's watchlist,
+    currently watching or watched list."""
+    return union(
+        select(Watchlist.content_id).where(Watchlist.content_type == "tv"),
+        select(CurrentlyWatching.content_id).where(CurrentlyWatching.content_type == "tv"),
+        select(Watched.content_id).where(Watched.content_type == "tv"),
+    ).subquery()
+
+
 def active_show_ids(db: Session, run_date: date) -> list[int]:
     """Ids of shows someone is tracking (watchlist, currently watching or
     watched) that should be refreshed on run_date.
@@ -727,11 +737,7 @@ def active_show_ids(db: Session, run_date: date) -> list[int]:
     weekday matching their id modulo 7, which spreads them evenly across the
     week: TMDb revives shows and corrects episode data after they end, and a
     show that is never looked at again would silently miss its new season."""
-    tracked = union(
-        select(Watchlist.content_id).where(Watchlist.content_type == "tv"),
-        select(CurrentlyWatching.content_id).where(CurrentlyWatching.content_type == "tv"),
-        select(Watched.content_id).where(Watched.content_type == "tv"),
-    ).subquery()
+    tracked = tracked_show_ids()
     return list(
         db.execute(
             select(Show.id)
@@ -908,6 +914,7 @@ def check_and_reactivate_watched_shows(db: Session, show_id: int | None = None):
                     content_type="tv",
                     content_id=show_id,
                     added_at=datetime.now(timezone.utc),
+                    added_by_job=True,
                 )
             )
             existing_watchlist.add((user_id, show_id))

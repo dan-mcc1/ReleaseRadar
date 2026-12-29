@@ -23,6 +23,9 @@ class Watchlist(Base):
     added_at = Column(DateTime(timezone=True), server_default=func.now())
     sort_key = Column(BigInteger, nullable=False, default=0)
     notify = Column(Boolean, default=True, server_default="true", nullable=False)
+    # Put back by a show refresh when a finished show returned, not by the
+    # person. The admin usage figures skip these.
+    added_by_job = Column(Boolean, default=False, server_default="false", nullable=False)
 
     __table_args__ = (
         UniqueConstraint(

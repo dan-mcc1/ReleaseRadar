@@ -123,14 +123,16 @@ class TestUsage:
         u = usage_of(db, user)
         assert (u.actions, u.days) == (2, set())
 
-    def test_nightly_job_is_not_the_person(self, db, person):
+    def test_show_put_back_by_a_refresh_is_not_the_person(self, db, person):
         user = person()
-        at = datetime(2026, 12, 22, 8, 0, 6, tzinfo=timezone.utc)  # 3:00:06am Eastern
-        db.add(Watchlist(user_id="p1", content_type="tv", content_id=5, added_at=at))
+        db.add(Watchlist(user_id="p1", content_type="tv", content_id=5, added_at=NOW, added_by_job=True))
         db.commit()
         assert usage_of(db, user).actions == 0
         assert usage_service.recent_actions(db, "p1") == []
-        add_movie(db, "p1", at)  # the job only adds shows
+        # At 3am, when the nightly job runs, but added by the person.
+        db.add(Watchlist(user_id="p1", content_type="tv", content_id=6,
+                         added_at=datetime(2026, 12, 22, 8, 0, 6, tzinfo=timezone.utc)))
+        db.commit()
         assert usage_of(db, user).actions == 1
 
     def test_summary_leaves_out_admins_and_excluded(self, db, person):
